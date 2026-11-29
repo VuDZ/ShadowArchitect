@@ -400,16 +400,16 @@ void AShadowPlanSubsystem::RefreshPlacementFeedback()
     }
 
     if (!Conflicts.IsEmpty())
-        Feedback.Display(*Preview, FText::Format(LOCTEXT("Conflict", "Пересечение планов · {Plan}"),
-            FFormatNamedArguments{{ TEXT("Plan"), FText::FromString(FString::Join(Conflicts, TEXT(", "))) }}),
+        Feedback.Display(*Preview, FText::Format(LOCTEXT("Conflict", "Plan overlap · {Plan}"),
+            FFormatNamedArguments{{ TEXT("Plan"), FText::AsCultureInvariant(FString::Join(Conflicts, TEXT(", "))) }}),
             ConflictColor, bNativeValid);
     else if (!PossibleConflicts.IsEmpty())
-        Feedback.Display(*Preview, FText::Format(LOCTEXT("PossibleConflict", "Возможное пересечение · {Plan}"),
-            FFormatNamedArguments{{ TEXT("Plan"), FText::FromString(FString::Join(PossibleConflicts, TEXT(", "))) }}),
+        Feedback.Display(*Preview, FText::Format(LOCTEXT("PossibleConflict", "Possible overlap · {Plan}"),
+            FFormatNamedArguments{{ TEXT("Plan"), FText::AsCultureInvariant(FString::Join(PossibleConflicts, TEXT(", "))) }}),
             PossibleColor, bNativeValid);
     else
         Feedback.Display(*Preview, bNativeValid && !Feedback.Parts.IsEmpty()
-            ? LOCTEXT("Clear", "Свободно") : FText::GetEmpty(), ClearColor, bNativeValid);
+            ? LOCTEXT("Clear", "Clear") : FText::GetEmpty(), ClearColor, bNativeValid);
 }
 
 #undef LOCTEXT_NAMESPACE

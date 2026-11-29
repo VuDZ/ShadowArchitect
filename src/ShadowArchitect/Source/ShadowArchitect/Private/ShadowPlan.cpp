@@ -21,6 +21,8 @@
 #include "Subsystem/SubsystemActorManager.h"
 #include "TimerManager.h"
 
+#define LOCTEXT_NAMESPACE "ShadowPlan"
+
 class FShadowArchitectModule : public IModuleInterface
 {
 public:
@@ -52,7 +54,7 @@ UShadowWorldModule::UShadowWorldModule()
 AShadowPlaceCommand::AShadowPlaceCommand()
 {
     CommandName = TEXT("shadowplace");
-    Usage = FText::FromString(TEXT("/shadowplace"));
+    Usage = FText::AsCultureInvariant(TEXT("/shadowplace"));
     bOnlyUsableByPlayer = true;
 }
 
@@ -63,16 +65,16 @@ EExecutionStatus AShadowPlaceCommand::ExecuteCommand_Implementation(UCommandSend
     auto* Player = Sender->GetPlayer();
     if (!IsValid(Player) || !Player->IsLocalController() || Player != GetWorld()->GetFirstPlayerController())
     {
-        Sender->SendChatMessage(TEXT("Shadow Architect placement requires the local host player."));
+        Sender->SendChatMessage(LOCTEXT("LocalHostRequired", "Shadow Architect placement requires the local host player.").ToString());
         return EExecutionStatus::UNCOMPLETED;
     }
     auto* Manager = GetWorld()->GetSubsystem<USubsystemActorManager>();
     auto* Plans = Manager ? Manager->GetSubsystemActor<AShadowPlanSubsystem>() : nullptr;
-    FString Result;
+    FText Result;
     const bool bPlaced = IsValid(Plans) && Plans->TryPlace(Result);
-    if (!IsValid(Plans)) Result = TEXT("Shadow Architect is not ready in this world.");
-    UE_LOG(LogShadowArchitect, Display, TEXT("/shadowplace: %s"), *Result);
-    Sender->SendChatMessage(Result);
+    if (!IsValid(Plans)) Result = LOCTEXT("NotReady", "Shadow Architect is not ready in this world.");
+    UE_LOG(LogShadowArchitect, Display, TEXT("/shadowplace: %s"), *Result.BuildSourceString());
+    Sender->SendChatMessage(Result.ToString());
     return bPlaced ? EExecutionStatus::COMPLETED : EExecutionStatus::UNCOMPLETED;
 }
 
@@ -114,17 +116,17 @@ AFGHologram* AShadowPlanSubsystem::ActivePreview() const
     return IsValid(Preview) && !Preview->IsHidden() && !Preview->IsDisabled() ? Preview : nullptr;
 }
 
-void AShadowPlanSubsystem::Notify(const FString& Text) const
+void AShadowPlanSubsystem::Notify(const FText& Text) const
 {
-    UE_LOG(LogShadowArchitect, Display, TEXT("%s"), *Text);
+    UE_LOG(LogShadowArchitect, Display, TEXT("%s"), *Text.BuildSourceString());
     if (AFGChatManager* Chat = AFGChatManager::Get(GetWorld()))
     {
         FChatMessageStruct Message;
-        Message.MessageText = FText::FromString(Text);
+        Message.MessageText = Text;
         Message.MessageType = EFGChatMessageType::CMT_CustomMessage;
         const auto* GameState = GetWorld()->GetGameState();
         Message.ServerTimeStamp = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
-        Message.MessageSender = FText::FromString(TEXT("Shadow Architect"));
+        Message.MessageSender = FText::AsCultureInvariant(TEXT("Shadow Architect"));
         Message.MessageSenderColor = FLinearColor::Green;
         Chat->AddChatMessageToReceived(Message);
     }
@@ -167,33 +169,44 @@ bool AShadowPlanSubsystem::BuildView(AShadowProjection& View, const FShadowPlace
 
 void AShadowPlanSubsystem::Place()
 {
-    FString Result;
+    FText Result;
     TryPlace(Result);
     Notify(Result);
 }
 
-bool AShadowPlanSubsystem::TryPlace(FString& Result)
+bool AShadowPlanSubsystem::TryPlace(FText& Result)
 {
     auto* Preview = Cast<AFGBlueprintHologram>(ActivePreview());
-    if (!Preview) { Result = TEXT("Select a blueprint with the Build Gun first."); return false; }
+    if (!Preview) { Result = LOCTEXT("SelectBlueprint", "Select a blueprint with the Build Gun first."); return false; }
     FShadowPlacement Plan;
     if (!CaptureBlueprint(*Preview, Plan, Result)) return false;
     return AddCapturedPlan(MoveTemp(Plan), Result);
 }
 
-bool AShadowPlanSubsystem::AddCapturedPlan(FShadowPlacement Plan, FString& Result)
+bool AShadowPlanSubsystem::AddCapturedPlan(FShadowPlacement Plan, FText& Result)
 {
-    if (!ShowPlan(Plan)) { Result = TEXT("Could not render the snapshot. Check the mesh/material and log."); return false; }
+    if (!ShowPlan(Plan))
+    {
+        Result = LOCTEXT("RenderFailed", "Could not render the snapshot. Check the mesh/material and log.");
+        return false;
+    }
     SetSelectedPlan(&Plan);
-    Result = FString::Printf(TEXT("Placed %s [%s], %d objects.%s"), *Plan.BlueprintId,
-        *Selected.ToString(), Plan.Parts.Num(), bVisible ? TEXT("") : TEXT(" Plans are hidden."));
+    const FFormatNamedArguments Arguments{
+        { TEXT("Blueprint"), FText::AsCultureInvariant(Plan.BlueprintId) },
+        { TEXT("Id"), FText::AsCultureInvariant(Selected.ToString()) },
+        { TEXT("Count"), Plan.Parts.Num() }
+    };
+    Result = FText::Format(bVisible
+        ? LOCTEXT("Placed", "Placed {Blueprint} [{Id}], {Count} {Count}|plural(one=object,other=objects).")
+        : LOCTEXT("PlacedHidden", "Placed {Blueprint} [{Id}], {Count} {Count}|plural(one=object,other=objects). Plans are hidden."),
+        Arguments);
     Plans.Add(MoveTemp(Plan));
     return true;
 }
 
 void AShadowPlanSubsystem::SelectNext()
 {
-    if (Plans.IsEmpty()) { Notify(TEXT("No plans in this world.")); return; }
+    if (Plans.IsEmpty()) { Notify(LOCTEXT("NoPlans", "No plans in this world.")); return; }
     const int32 Current = Plans.IndexOfByPredicate([this](const auto& P) { return P.Id == Selected; });
     for (int32 Offset = 1; Offset <= Plans.Num(); ++Offset)
     {
@@ -202,15 +215,19 @@ void AShadowPlanSubsystem::SelectNext()
         SelectPlan(Plan);
         return;
     }
-    Notify(TEXT("No renderable plan to select."));
+    Notify(LOCTEXT("NoRenderablePlan", "No renderable plan to select."));
 }
 
 void AShadowPlanSubsystem::SelectPlan(const FShadowPlacement& Plan)
 {
     SetSelectedPlan(&Plan);
-    Notify(FString::Printf(TEXT("Selected %s [%s] at %s cm, rotation %s"), *Plan.BlueprintId,
-        *Plan.Id.ToString(), *Plan.Transform.GetLocation().ToCompactString(),
-        *Plan.Transform.Rotator().ToCompactString()));
+    Notify(FText::Format(LOCTEXT("Selected", "Selected {Blueprint} [{Id}] at {Position} cm, rotation {Rotation}"),
+        FFormatNamedArguments{
+            { TEXT("Blueprint"), FText::AsCultureInvariant(Plan.BlueprintId) },
+            { TEXT("Id"), FText::AsCultureInvariant(Plan.Id.ToString()) },
+            { TEXT("Position"), FText::AsCultureInvariant(Plan.Transform.GetLocation().ToCompactString()) },
+            { TEXT("Rotation"), FText::AsCultureInvariant(Plan.Transform.Rotator().ToCompactString()) }
+        }));
 }
 
 void AShadowPlanSubsystem::SetSelectedPlan(const FShadowPlacement* Plan)
@@ -234,14 +251,26 @@ bool AShadowPlanSubsystem::TryMovePlan(const FGuid& Id)
 {
     auto* Plan = Plans.FindByPredicate([&Id](const auto& P) { return P.Id == Id; });
     auto View = Views.FindRef(Id);
-    if (!Plan || !View.IsValid()) { Notify(TEXT("Select a plan first.")); return false; }
+    if (!Plan || !View.IsValid()) { Notify(LOCTEXT("SelectPlan", "Select a plan first.")); return false; }
     AFGHologram* Preview = ActivePreview();
-    if (!Preview) { Notify(TEXT("Position a Build Gun preview at the new origin first.")); return false; }
+    if (!Preview)
+    {
+        Notify(LOCTEXT("PositionPreview", "Position a Build Gun preview at the new origin first."));
+        return false;
+    }
     const FTransform Target = Preview->GetActorTransform();
-    if (!Target.IsValid() || !View->SetActorTransform(Target)) { Notify(TEXT("Cannot move plan.")); return false; }
+    if (!Target.IsValid() || !View->SetActorTransform(Target))
+    {
+        Notify(LOCTEXT("MoveFailed", "Cannot move plan."));
+        return false;
+    }
     Plan->Transform = Target;
-    Notify(FString::Printf(TEXT("Moved %s [%s] to %s cm"), *Plan->BlueprintId,
-        *Id.ToString(), *Target.GetLocation().ToCompactString()));
+    Notify(FText::Format(LOCTEXT("Moved", "Moved {Blueprint} [{Id}] to {Position} cm"),
+        FFormatNamedArguments{
+            { TEXT("Blueprint"), FText::AsCultureInvariant(Plan->BlueprintId) },
+            { TEXT("Id"), FText::AsCultureInvariant(Id.ToString()) },
+            { TEXT("Position"), FText::AsCultureInvariant(Target.GetLocation().ToCompactString()) }
+        }));
     return true;
 }
 
@@ -253,12 +282,13 @@ void AShadowPlanSubsystem::DeleteSelected()
 void AShadowPlanSubsystem::DeletePlan(const FGuid& Id)
 {
     const int32 Index = Plans.IndexOfByPredicate([&Id](const auto& P) { return P.Id == Id; });
-    if (!Id.IsValid() || Index == INDEX_NONE) { Notify(TEXT("Select a plan first.")); return; }
+    if (!Id.IsValid() || Index == INDEX_NONE) { Notify(LOCTEXT("SelectPlan", "Select a plan first.")); return; }
     if (AlignmentPlan == Id) ClearAlignmentGuide();
     if (auto View = Views.FindRef(Id); View.IsValid()) View->Destroy();
     Views.Remove(Id);
     Plans.RemoveAt(Index);
-    Notify(FString::Printf(TEXT("Removed plan [%s]."), *Id.ToString()));
+    Notify(FText::Format(LOCTEXT("Removed", "Removed plan [{Id}]."),
+        FFormatNamedArguments{{ TEXT("Id"), FText::AsCultureInvariant(Id.ToString()) }}));
     if (Selected == Id) SetSelectedPlan(nullptr);
 }
 
@@ -268,14 +298,19 @@ void AShadowPlanSubsystem::ToggleVisibility()
     if (!bVisible) ClearAlignmentGuide();
     for (const auto& Entry : Views)
         if (Entry.Value.IsValid()) Entry.Value->SetActorHiddenInGame(!bVisible);
-    Notify(bVisible ? TEXT("Plans visible.") : TEXT("Plans hidden."));
+    Notify(bVisible ? LOCTEXT("PlansVisible", "Plans visible.") : LOCTEXT("PlansHidden", "Plans hidden."));
 }
 
 void AShadowPlanSubsystem::CycleView()
 {
-    constexpr const TCHAR* ModeNames[] = { TEXT("Ghost"), TEXT("Wireframe"), TEXT("Footprint") };
+    const FText ModeNames[] = {
+        LOCTEXT("GhostView", "Ghost"),
+        LOCTEXT("WireframeView", "Wireframe"),
+        LOCTEXT("FootprintView", "Footprint")
+    };
     const int32 NextIndex = (static_cast<int32>(ViewMode) + 1) % UE_ARRAY_COUNT(ModeNames);
     const auto NextMode = static_cast<EShadowView>(NextIndex);
+    const FFormatNamedArguments ModeArgument{{ TEXT("Mode"), ModeNames[NextIndex] }};
     FShadowProjectionProfile Profile(TEXT("cycle"), ViewMode, NextMode, Plans.Num(), Views);
 
     if (ViewMode == EShadowView::Ghost)
@@ -283,7 +318,8 @@ void AShadowPlanSubsystem::CycleView()
         const bool bSuccess = ReuseProjectionMeshesForWireframe(Profile);
         if (bSuccess) ViewMode = NextMode;
         Profile.Finish(ViewMode, bSuccess, bSuccess ? 0 : 1);
-        Notify(bSuccess ? TEXT("Plan view: Wireframe.") : TEXT("Could not display plans in Wireframe view."));
+        Notify(FText::Format(bSuccess ? LOCTEXT("ViewChanged", "Plan view: {Mode}.")
+            : LOCTEXT("ViewFailed", "Could not display plans in {Mode} view."), ModeArgument));
         return;
     }
 
@@ -306,7 +342,7 @@ void AShadowPlanSubsystem::CycleView()
                 for (int32 Index = Change.Actor->GetInstanceComponents().Num() - 1; Index >= Change.PreviousComponents; --Index)
                     Change.Actor->GetInstanceComponents()[Index]->DestroyComponent();
             Profile.Finish(ViewMode, false, 1);
-            Notify(FString::Printf(TEXT("Could not display plans in %s view."), ModeNames[NextIndex]));
+            Notify(FText::Format(LOCTEXT("ViewFailed", "Could not display plans in {Mode} view."), ModeArgument));
             return;
         }
     }
@@ -318,7 +354,7 @@ void AShadowPlanSubsystem::CycleView()
             Change.Actor->GetInstanceComponents()[Index]->DestroyComponent();
     ViewMode = NextMode;
     Profile.Finish(ViewMode, true, 0);
-    Notify(FString::Printf(TEXT("Plan view: %s."), ModeNames[NextIndex]));
+    Notify(FText::Format(LOCTEXT("ViewChanged", "Plan view: {Mode}."), ModeArgument));
 }
 
 bool AShadowPlanSubsystem::ReuseProjectionMeshesForWireframe(FShadowProjectionProfile& Profile)
@@ -399,3 +435,5 @@ void AShadowPlanSubsystem::EndPlay(const EEndPlayReason::Type Reason)
     ClearViews();
     Super::EndPlay(Reason);
 }
+
+#undef LOCTEXT_NAMESPACE

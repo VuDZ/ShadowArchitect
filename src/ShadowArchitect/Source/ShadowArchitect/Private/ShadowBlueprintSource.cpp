@@ -8,6 +8,8 @@
 #include "Misc/Paths.h"
 #include "Patching/NativeHookManager.h"
 
+#define LOCTEXT_NAMESPACE "ShadowBlueprintSource"
+
 namespace
 {
 constexpr TCHAR ProofPrefix[] = TEXT("blake3-sbp-v1:");
@@ -101,20 +103,20 @@ bool HasBlueprintSourceProof(const AFGBlueprintHologram& Preview, const FShadowP
 }
 
 UFGBlueprintDescriptor* ResolveBlueprintSource(AFGBlueprintSubsystem& Library, const FShadowPlacement& Plan,
-    FString& Error)
+    FText& Error)
 {
     check(IsInGameThread());
-    Error.Reset();
+    Error = FText::GetEmpty();
     if (!IsSupportedProof(Plan.BlueprintSourceProof))
     {
-        Error = TEXT("This plan has no verifiable Blueprint source. Place a new plan from the Blueprint.");
+        Error = LOCTEXT("NoProof", "This plan has no verifiable Blueprint source. Place a new plan from the Blueprint.");
         return nullptr;
     }
 
     const FString Directory = Library.GetSessionBlueprintPath();
     if (Directory.IsEmpty())
     {
-        Error = TEXT("The Blueprint library is unavailable.");
+        Error = LOCTEXT("LibraryUnavailable", "The Blueprint library is unavailable.");
         return nullptr;
     }
     TArray<FString> Files;
@@ -128,20 +130,22 @@ UFGBlueprintDescriptor* ResolveBlueprintSource(AFGBlueprintSubsystem& Library, c
         bOriginalNameExists |= AFGBlueprintSubsystem::AreNamesConsideredEqual(Name, Plan.BlueprintId);
         if (!FFileHelper::LoadFileToArray(Bytes, *(Directory / File)))
         {
-            Error = FString::Printf(TEXT("Could not read Blueprint %s to verify the source."), *Name);
+            Error = FText::Format(LOCTEXT("CannotReadSource", "Could not read Blueprint {Blueprint} to verify the source."),
+                FFormatNamedArguments{{ TEXT("Blueprint"), FText::AsCultureInvariant(Name) }});
             return nullptr;
         }
         if (MakeProof(Bytes) != Plan.BlueprintSourceProof) continue;
         if (!Match.IsEmpty())
         {
-            Error = TEXT("The Blueprint source is ambiguous. Multiple library files have the same contents.");
+            Error = LOCTEXT("DuplicateFiles", "The Blueprint source is ambiguous. Multiple library files have the same contents.");
             return nullptr;
         }
         Match = Name;
     }
     if (Match.IsEmpty())
     {
-        Error = bOriginalNameExists ? TEXT("The Blueprint source has changed.") : TEXT("The Blueprint source is missing.");
+        Error = bOriginalNameExists ? LOCTEXT("SourceChanged", "The Blueprint source has changed.")
+            : LOCTEXT("SourceMissing", "The Blueprint source is missing.");
         return nullptr;
     }
 
@@ -155,7 +159,7 @@ UFGBlueprintDescriptor* ResolveBlueprintSource(AFGBlueprintSubsystem& Library, c
             || !AFGBlueprintSubsystem::AreNamesConsideredEqual(Candidate->GetBlueprintNameAsString(), Match)) continue;
         if (Descriptor && Descriptor != Candidate)
         {
-            Error = TEXT("The Blueprint source is ambiguous. Several game descriptors have the same name.");
+            Error = LOCTEXT("DuplicateDescriptors", "The Blueprint source is ambiguous. Several game descriptors have the same name.");
             return nullptr;
         }
         Descriptor = Candidate;
@@ -164,10 +168,12 @@ UFGBlueprintDescriptor* ResolveBlueprintSource(AFGBlueprintSubsystem& Library, c
     if (!IsValid(Descriptor) || !Header || !Library.LoadFileFromDisk(Match, BlueprintExtension, Bytes)
         || MakeProof(Bytes) != Plan.BlueprintSourceProof)
     {
-        Error = TEXT("The verified Blueprint source is unavailable in the game library. Try again.");
+        Error = LOCTEXT("VerifiedSourceUnavailable", "The verified Blueprint source is unavailable in the game library. Try again.");
         return nullptr;
     }
     // The refresh adds new descriptors but retains existing ones, whose cost may be stale.
     Descriptor->InitializeHeaderInfo(*Header);
     return Descriptor;
 }
+
+#undef LOCTEXT_NAMESPACE

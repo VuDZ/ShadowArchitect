@@ -76,7 +76,7 @@ void AShadowPlanSubsystem::ToggleAlignmentGuide(const FGuid& Id)
     ClearAlignmentGuide();
     if (bDisable)
     {
-        Notify(TEXT("Alignment guide off."));
+        Notify(LOCTEXT("GuideOff", "Alignment guide off."));
         return;
     }
 

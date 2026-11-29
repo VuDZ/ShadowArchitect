@@ -12,4 +12,4 @@ void RemoveBlueprintSourceHooks();
 FString GetBlueprintSourceProof(const AFGBlueprintHologram& Preview);
 bool HasBlueprintSourceProof(const AFGBlueprintHologram& Preview, const FShadowPlacement& Plan);
 UFGBlueprintDescriptor* ResolveBlueprintSource(AFGBlueprintSubsystem& Library, const FShadowPlacement& Plan,
-    FString& Error);
+    FText& Error);

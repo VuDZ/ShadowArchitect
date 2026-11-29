@@ -7,6 +7,8 @@
 #include "TimerManager.h"
 #include "Widgets/SWidget.h"
 
+#define LOCTEXT_NAMESPACE "ShadowControls"
+
 bool AShadowPlanSubsystem::CanUsePlanControls(const APlayerController& Player)
 {
     UGameViewportClient* Viewport = Player.GetWorld()->GetGameViewport();
@@ -73,7 +75,18 @@ void AShadowPlanSubsystem::BindControls()
     EnableInput(PC);
     StartPlanningControls();
 
-    const FString Key = KeybindingHint(*PC, TEXT("ShadowArchitect.Place"));
-    const FString Hint = Key.IsEmpty() ? TEXT("/shadowplace") : Key + TEXT(" or /shadowplace");
-    Notify(FString::Printf(TEXT("Ready. %d saved plan(s). Place with %s."), Plans.Num(), *Hint));
+    const FText Key = KeybindingHint(*PC, TEXT("ShadowArchitect.Place"));
+    FFormatNamedArguments Arguments{
+        { TEXT("Count"), Plans.Num() },
+        { TEXT("Command"), FText::AsCultureInvariant(TEXT("/shadowplace")) }
+    };
+    if (Key.IsEmpty())
+        Notify(FText::Format(LOCTEXT("ReadyWithCommand", "Ready. {Count} saved {Count}|plural(one=plan,other=plans). Place with {Command}."), Arguments));
+    else
+    {
+        Arguments.Add(TEXT("Key"), Key);
+        Notify(FText::Format(LOCTEXT("ReadyWithKey", "Ready. {Count} saved {Count}|plural(one=plan,other=plans). Place with {Key} or {Command}."), Arguments));
+    }
 }
+
+#undef LOCTEXT_NAMESPACE

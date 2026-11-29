@@ -12,6 +12,8 @@
 #include "Subsystem/SubsystemActorManager.h"
 #include "TimerManager.h"
 
+#define LOCTEXT_NAMESPACE "ShadowBuildConfirm"
+
 namespace
 {
 #if !WITH_EDITOR
@@ -45,7 +47,7 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
             auto* Preview = Plans->PlanBuildPreview.Get();
             if (!Preview || State->GetHologram() != Preview) return;
 
-            FString Error;
+            FText Error;
             const auto SourceReadLock = Plans->VerifyPlanConstruction(*State, *Preview, Error);
             if (SourceReadLock)
             {
@@ -71,8 +73,12 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
             const auto* Player = World->GetFirstPlayerController();
             if (!IsValid(Player) || Player->GetPlayerState<AFGPlayerState>() != PlayerState) return;
             Plans->bPlanBuildSucceeded = true;
-            Plans->Notify(FString::Printf(TEXT("Built %s for plan [%s] (game count: %d)."),
-                *BlueprintName, *Plans->PlanBuildId.ToString(), Count));
+            Plans->Notify(FText::Format(LOCTEXT("Built", "Built {Blueprint} for plan [{Id}] (game count: {Count})."),
+                FFormatNamedArguments{
+                    { TEXT("Blueprint"), FText::AsCultureInvariant(BlueprintName) },
+                    { TEXT("Id"), FText::AsCultureInvariant(Plans->PlanBuildId.ToString()) },
+                    { TEXT("Count"), Count }
+                }));
         });
 #endif
 }
@@ -86,12 +92,12 @@ void AShadowPlanSubsystem::RemovePlanConstructionHooks()
 }
 
 TUniquePtr<IFileHandle> AShadowPlanSubsystem::VerifyPlanConstruction(UFGBuildGunStateBuild& State,
-    AFGBlueprintHologram& Preview, FString& Error) const
+    AFGBlueprintHologram& Preview, FText& Error) const
 {
     const auto* Plan = Plans.FindByPredicate([this](const auto& Placement) { return Placement.Id == PlanBuildId; });
     if (!Plan || !Views.FindRef(PlanBuildId).IsValid() || !Preview.GetActorTransform().Equals(Plan->Transform, 0.01))
     {
-        Error = TEXT("The plan or preview position changed. Open its preview again.");
+        Error = LOCTEXT("PositionChanged", "The plan or preview position changed. Open its preview again.");
         return nullptr;
     }
     auto* Gun = State.GetBuildGun();
@@ -100,14 +106,14 @@ TUniquePtr<IFileHandle> AShadowPlanSubsystem::VerifyPlanConstruction(UFGBuildGun
         || FVector::DistSquared(Plan->Transform.GetLocation(), Player->GetPawnViewLocation())
             > FMath::Square(static_cast<double>(Gun->GetBuildGunRange())))
     {
-        Error = TEXT("Move within Build Gun range and open the plan preview again.");
+        Error = LOCTEXT("OutOfRange", "Move within Build Gun range and open the plan preview again.");
         return nullptr;
     }
     auto* Library = AFGBlueprintSubsystem::Get(GetWorld());
     auto* Descriptor = Preview.mBlueprintDescriptor.Get();
     if (!IsValid(Library) || !IsValid(Descriptor))
     {
-        Error = TEXT("The Blueprint library or preview source is unavailable.");
+        Error = LOCTEXT("SourceUnavailable", "The Blueprint library or preview source is unavailable.");
         return nullptr;
     }
 
@@ -119,7 +125,7 @@ TUniquePtr<IFileHandle> AShadowPlanSubsystem::VerifyPlanConstruction(UFGBuildGun
     if (!Resolved) return nullptr;
     if (!SourceReadLock || Resolved != Descriptor || !HasBlueprintSourceProof(Preview, *Plan))
     {
-        Error = TEXT("The Blueprint source changed while the preview was open. Open the plan preview again.");
+        Error = LOCTEXT("SourceChanged", "The Blueprint source changed while the preview was open. Open the plan preview again.");
         return nullptr;
     }
     return SourceReadLock;
@@ -146,3 +152,5 @@ void AShadowPlanSubsystem::ClosePlanBuildAfterConfirmation(UFGBuildGunStateBuild
             && State->GetActiveBlueprintDescriptor() == Source) Player->UnequipBuildGun();
     }));
 }
+
+#undef LOCTEXT_NAMESPACE

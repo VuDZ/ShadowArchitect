@@ -104,7 +104,7 @@ public:
             {
                 Content->AddSlot().AutoHeight().Padding(0, 6, 0, 2)
                 [
-                    SNew(STextBlock).Text(LOCTEXT("Settings", "Настройки → Назначение клавиш → Shadow Architect"))
+                    SNew(STextBlock).Text(LOCTEXT("Settings", "Settings → Key Bindings → Shadow Architect"))
                     .Font(FCoreStyle::GetDefaultFontStyle("Regular", 12))
                     .ColorAndOpacity(FLinearColor(0.66f, 0.74f, 0.80f)).AutoWrapText(true)
                 ];
@@ -167,34 +167,34 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
     bool bUnbound = false;
     const auto AddBinding = [this, PC, &Rows, &bUnbound](FText Action, FName Mapping)
     {
-        const FString Key = KeybindingHint(*PC, Mapping);
+        const FText Key = KeybindingHint(*PC, Mapping);
         bUnbound |= Key.IsEmpty();
-        Rows.Add({ MoveTemp(Action), Key.IsEmpty() ? LOCTEXT("Unassigned", "Не назначено") : FText::FromString(Key) });
+        Rows.Add({ MoveTemp(Action), Key.IsEmpty() ? LOCTEXT("Unassigned", "Unassigned") : Key });
     };
 
     if (!MovingPlan.IsEmpty())
     {
-        Rows.Add({ LOCTEXT("MovingPlan", "Перенос плана"), FText::FromString(MovingPlan) });
+        Rows.Add({ LOCTEXT("MovingPlan", "Moving plan"), FText::AsCultureInvariant(MovingPlan) });
         if (!ActivePreview())
-            Rows.Add({ LOCTEXT("MoveDestination", "Новая позиция"),
-                LOCTEXT("AimMovePreview", "Выберите чертёж в Build Gun и наведитесь на новое место") });
+            Rows.Add({ LOCTEXT("MoveDestination", "New position"),
+                LOCTEXT("AimMovePreview", "Select a Blueprint in the Build Gun and aim at the destination") });
         else
-            Rows.Add({ LOCTEXT("FineMove", "Точная подгонка"),
-                LOCTEXT("FineMoveKeys", "H и стрелки по умолчанию") });
-        AddBinding(LOCTEXT("ConfirmMove", "Подтвердить перенос"), TEXT("ShadowArchitect.Move"));
-        AddBinding(LOCTEXT("MoveMenu", "Меню подтверждения"), TEXT("ShadowArchitect.OpenPlanMenu"));
-        Rows.Add({ LOCTEXT("CancelMove", "Отменить перенос"), FText::FromString(TEXT("Esc")) });
+            Rows.Add({ LOCTEXT("FineMove", "Fine adjustment"),
+                LOCTEXT("FineMoveKeys", "H and arrow keys by default") });
+        AddBinding(LOCTEXT("ConfirmMove", "Confirm move"), TEXT("ShadowArchitect.Move"));
+        AddBinding(LOCTEXT("MoveMenu", "Confirmation menu"), TEXT("ShadowArchitect.OpenPlanMenu"));
+        Rows.Add({ LOCTEXT("CancelMove", "Cancel move"), EKeys::Escape.GetDisplayName() });
         PlanningControls->Show(*Viewport, *Player, MoveTemp(Rows), bUnbound);
         return true;
     }
 
-    Rows.Add({ LOCTEXT("SupportModeLabel", "Опора"), bUsePlanSupport
-        ? LOCTEXT("WorldAndPlans", "Мир и планы") : LOCTEXT("WorldOnly", "Только мир") });
-    if (bBlueprint && ActivePreview()) AddBinding(LOCTEXT("Place", "Разместить план"), TEXT("ShadowArchitect.Place"));
-    AddBinding(LOCTEXT("ToggleSupport", "Сменить опору"), TEXT("ShadowArchitect.PlacementSupport"));
+    Rows.Add({ LOCTEXT("SupportModeLabel", "Support"), bUsePlanSupport
+        ? LOCTEXT("WorldAndPlans", "World and plans") : LOCTEXT("WorldOnly", "World only") });
+    if (bBlueprint && ActivePreview()) AddBinding(LOCTEXT("Place", "Place plan"), TEXT("ShadowArchitect.Place"));
+    AddBinding(LOCTEXT("ToggleSupport", "Switch support"), TEXT("ShadowArchitect.PlacementSupport"));
     if (Target || PlanMenu || AlignmentPlan.IsValid())
-        AddBinding(LOCTEXT("OpenMenu", "Меню плана"), TEXT("ShadowArchitect.OpenPlanMenu"));
-    if (Target) Rows.Add({ LOCTEXT("AimedPlanLabel", "Под прицелом"), FText::FromString(Target->BlueprintId) });
+        AddBinding(LOCTEXT("OpenMenu", "Plan menu"), TEXT("ShadowArchitect.OpenPlanMenu"));
+    if (Target) Rows.Add({ LOCTEXT("AimedPlanLabel", "Under the crosshair"), FText::AsCultureInvariant(Target->BlueprintId) });
     PlanningControls->Show(*Viewport, *Player, MoveTemp(Rows), bUnbound);
     return true;
 }

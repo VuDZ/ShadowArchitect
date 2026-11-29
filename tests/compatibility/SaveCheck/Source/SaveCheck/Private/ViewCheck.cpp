@@ -436,7 +436,7 @@ struct FViewProbe
             if (Chat) Chat->GetReceivedChatMessages(Messages);
             if (!Messages.ContainsByPredicate([&Expected](const FChatMessageStruct& Message)
             {
-                const FString Text = Message.MessageText.ToString();
+                const FString Text = Message.MessageText.BuildSourceString();
                 return Text.StartsWith(TEXT("Selected ")) && Text.Contains(Expected.ToString());
             })) return Finish(false, TEXT("selection after migration"));
             UE_LOG(LogSaveCheckViews, Display, TEXT("input=Ctrl+Shift+F5 selected=%s"), *Expected.ToString());

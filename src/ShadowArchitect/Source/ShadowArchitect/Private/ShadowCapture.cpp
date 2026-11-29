@@ -8,6 +8,8 @@
 #include "FGFactoryConnectionComponent.h"
 #include "Hologram/FGBlueprintHologram.h"
 
+#define LOCTEXT_NAMESPACE "ShadowCapture"
+
 namespace
 {
 bool Measurable(const FBox& Box)
@@ -86,14 +88,14 @@ void CaptureConveyorPorts(const AFGBuildable& Source, const FTransform& PartInPl
 }
 
 bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts,
-    TArray<FShadowConveyorPort>* Ports, FString& Error)
+    TArray<FShadowConveyorPort>* Ports, FText* Error)
 {
     check(IsInGameThread());
     Parts.Reset();
     if (Ports) Ports->Reset();
     if (!IsValid(Preview.mBlueprintDescriptor) || Preview.mBuildableToNewRoot.IsEmpty())
     {
-        Error = TEXT("Blueprint preview has no object roots yet. Try again after it appears.");
+        if (Error) *Error = LOCTEXT("PreviewNotReady", "Blueprint preview has no object roots yet. Try again after it appears.");
         return false;
     }
     // The temporary world can already be released. While it is still available,
@@ -105,7 +107,9 @@ bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& P
         {
             if (IsValid(Building) && !Preview.mBuildableToNewRoot.Contains(Building))
             {
-                Error = FString::Printf(TEXT("Preview has no visual root for %s."), *Building->GetName());
+                if (Error)
+                    *Error = FText::Format(LOCTEXT("NoVisualRoot", "Preview has no visual root for {Object}."),
+                        FFormatNamedArguments{{ TEXT("Object"), FText::AsCultureInvariant(Building->GetName()) }});
                 return false;
             }
         }
@@ -117,7 +121,9 @@ bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& P
         if (!IsValid(Pair.Key.Get()) || !IsValid(Pair.Value.Get()) || !Pair.Value->IsRegistered()
             || !CapturePart(*Pair.Key.Get(), *Pair.Value.Get(), Anchor, Part, Ports != nullptr))
         {
-            Error = FString::Printf(TEXT("Incomplete preview, no plan placed. Object: %s"), *GetNameSafe(Pair.Key.Get()));
+            if (Error)
+                *Error = FText::Format(LOCTEXT("IncompletePreview", "Incomplete preview, no plan placed. Object: {Object}"),
+                    FFormatNamedArguments{{ TEXT("Object"), FText::AsCultureInvariant(GetNameSafe(Pair.Key.Get())) }});
             Parts.Reset();
             if (Ports) Ports->Reset();
             return false;
@@ -130,16 +136,17 @@ bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& P
 
 bool CaptureBlueprintGeometry(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts)
 {
-    FString Error;
-    return CaptureBlueprintParts(Preview, Parts, nullptr, Error);
+    return CaptureBlueprintParts(Preview, Parts, nullptr, nullptr);
 }
 
-bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FString& Error)
+bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FText& Error)
 {
-    if (!CaptureBlueprintParts(Preview, Out.Parts, &Out.ConveyorPorts, Error)) return false;
+    if (!CaptureBlueprintParts(Preview, Out.Parts, &Out.ConveyorPorts, &Error)) return false;
     Out.BlueprintId = Preview.mBlueprintDescriptor->GetBlueprintNameAsString();
     Out.Transform = Preview.GetActorTransform();
     Out.Id = FGuid::NewGuid();
     Out.BlueprintSourceProof = GetBlueprintSourceProof(Preview);
     return true;
 }
+
+#undef LOCTEXT_NAMESPACE

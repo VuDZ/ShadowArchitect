@@ -172,10 +172,10 @@ bool AShadowPlanSubsystem::ImportLegacyKeybindings(APlayerController& Player)
     return true;
 }
 
-FString AShadowPlanSubsystem::KeybindingHint(APlayerController& Player, FName Mapping) const
+FText AShadowPlanSubsystem::KeybindingHint(APlayerController& Player, FName Mapping) const
 {
     FKey Primary;
     TArray<FKey> Modifiers;
     if (!UFGInputLibrary::GetCurrentMappingForAction(&Player, Mapping, Primary, Modifiers) || !Primary.IsValid()) return {};
-    return UFGInputLibrary::GetInputActionNameAsText_Keyboard(&Player, Mapping).ToString();
+    return UFGInputLibrary::GetInputActionNameAsText_Keyboard(&Player, Mapping);
 }

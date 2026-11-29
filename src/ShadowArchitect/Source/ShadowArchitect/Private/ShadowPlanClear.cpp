@@ -26,7 +26,7 @@ public:
     {
     }
 
-    void Show(const FString& Key);
+    void Show(const FText& Key);
     void Close();
     TArray<FGuid> Targets;
 
@@ -43,12 +43,14 @@ private:
     bool bCapturedEscape = false;
 };
 
-void FShadowClearInView::Show(const FString& Key)
+void FShadowClearInView::Show(const FText& Key)
 {
-    const FText Title = FText::Format(LOCTEXT("Count", "Plans in view: {0}"), Targets.Num());
+    const FText Title = FText::Format(LOCTEXT("Count", "Plans in view: {Count}"),
+        FFormatNamedArguments{{ TEXT("Count"), Targets.Num() }});
     const FText Hint = Key.IsEmpty()
         ? LOCTEXT("GenericHint", "Repeat Clear plans in view to confirm. Esc to cancel.")
-        : FText::Format(LOCTEXT("KeyHint", "{0} to confirm. Esc to cancel."), FText::FromString(Key));
+        : FText::Format(LOCTEXT("KeyHint", "{Key} to confirm. Esc to cancel."),
+            FFormatNamedArguments{{ TEXT("Key"), Key }});
     Widget = SNew(SOverlay)
         .Visibility(EVisibility::HitTestInvisible)
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(FMargin(10, 210, 10, 0))
@@ -97,7 +99,7 @@ bool FShadowClearInView::HandleKeyUpEvent(FSlateApplication&, const FKeyEvent& E
     if (auto* Owner = Plans.Get())
     {
         Owner->CloseClearInView();
-        Owner->Notify(TEXT("Cancelled clearing plans in view."));
+        Owner->Notify(LOCTEXT("Cancelled", "Cancelled clearing plans in view."));
     }
     return true;
 }
@@ -120,7 +122,8 @@ void AShadowPlanSubsystem::RequestClearInView()
             DeletePlan(Id);
             ++Removed;
         }
-        Notify(FString::Printf(TEXT("Cleared %d plan(s) from the requested view."), Removed));
+        Notify(FText::Format(LOCTEXT("Cleared", "Cleared {Count} {Count}|plural(one=plan,other=plans) from the requested view."),
+            FFormatNamedArguments{{ TEXT("Count"), Removed }}));
         return;
     }
 
@@ -151,7 +154,8 @@ void AShadowPlanSubsystem::RequestClearInView()
         }
     }
 
-    Notify(FString::Printf(TEXT("Clear in view: %d target(s)."), Targets.Num()));
+    Notify(FText::Format(LOCTEXT("ClearTargets", "Clear in view: {Count} {Count}|plural(one=target,other=targets)."),
+        FFormatNamedArguments{{ TEXT("Count"), Targets.Num() }}));
     if (Targets.IsEmpty()) return;
     auto Confirmation = MakeShared<FShadowClearInView>(*this, *PC, *Viewport, MoveTemp(Targets));
     if (!FSlateApplication::Get().RegisterInputPreProcessor(Confirmation, 0)) return;

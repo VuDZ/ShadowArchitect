@@ -23,7 +23,7 @@ class UFGBlueprintDescriptor;
 class UMaterialInterface;
 class UStaticMesh;
 class UStaticMeshComponent;
-class UTextRenderComponent;
+class UWidgetComponent;
 
 USTRUCT()
 struct FShadowMesh
@@ -76,7 +76,7 @@ struct FShadowAlignmentSegment
     float Thickness = 2.0f;
 };
 
-bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FString& Error);
+bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FText& Error);
 bool CaptureBlueprintGeometry(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts);
 FBox CalculateFootprint(const TArray<FShadowPart>& Parts);
 int32 FindShadowPartOnRay(const FShadowPlacement& Plan, const FVector& Start, const FVector& Delta, double& Limit);
@@ -113,7 +113,7 @@ public:
 protected:
     virtual void Tick(float DeltaSeconds) override;
 private:
-    UPROPERTY(Transient) TObjectPtr<UTextRenderComponent> SelectionMarker;
+    UPROPERTY(Transient) TObjectPtr<UWidgetComponent> SelectionMarker;
     FBox LocalPlanBounds{ForceInit};
     bool BuildParts(const FShadowPlacement& Plan, UStaticMesh& Cube,
         UMaterialInterface& MeshMaterial, UMaterialInterface& ProxyMaterial, FShadowProjectionProfile* Profile);
@@ -136,7 +136,7 @@ class AShadowPlanSubsystem : public AModSubsystem, public IFGSaveInterface
     GENERATED_BODY()
 public:
     AShadowPlanSubsystem();
-    bool TryPlace(FString& Result);
+    bool TryPlace(FText& Result);
     virtual bool ShouldSave_Implementation() const override { return true; }
     virtual bool NeedTransform_Implementation() override { return false; }
     virtual void PostLoadGame_Implementation(int32 SaveVersion, int32 GameVersion) override;
@@ -187,11 +187,11 @@ private:
     bool RefreshPlanningControls(float DeltaTime);
     static bool CanUsePlanControls(const APlayerController& Player);
     bool ImportLegacyKeybindings(APlayerController& Player);
-    FString KeybindingHint(APlayerController& Player, FName Mapping) const;
-    void Notify(const FString& Text) const;
+    FText KeybindingHint(APlayerController& Player, FName Mapping) const;
+    void Notify(const FText& Text) const;
     AFGHologram* CurrentPreview() const;
     AFGHologram* ActivePreview() const;
-    bool AddCapturedPlan(FShadowPlacement Plan, FString& Result);
+    bool AddCapturedPlan(FShadowPlacement Plan, FText& Result);
     void Place();
     void TogglePlacementSupport();
     static void InstallPlacementSupportHooks();
@@ -227,7 +227,7 @@ private:
     static void InstallPlanConstructionHooks();
     static void RemovePlanConstructionHooks();
     TUniquePtr<IFileHandle> VerifyPlanConstruction(UFGBuildGunStateBuild& State,
-        AFGBlueprintHologram& Preview, FString& Error) const;
+        AFGBlueprintHologram& Preview, FText& Error) const;
     void ClosePlanBuildAfterConfirmation(UFGBuildGunStateBuild& BuildState, UFGBlueprintDescriptor* BuildSource);
 };
 

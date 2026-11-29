@@ -7,6 +7,8 @@
 #include "GameFramework/PlayerController.h"
 #include "Hologram/FGBlueprintHologram.h"
 
+#define LOCTEXT_NAMESPACE "ShadowBuildPreview"
+
 namespace
 {
 AFGBlueprintHologram* CurrentBlueprintPreview(const AFGBuildGun& Gun)
@@ -26,7 +28,7 @@ void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
     const auto* Plan = Plans.FindByPredicate([&Id](const auto& Placement) { return Placement.Id == Id; });
     if (!Plan || !Views.FindRef(Id).IsValid())
     {
-        Notify(TEXT("Select a plan first."));
+        Notify(NSLOCTEXT("ShadowPlan", "SelectPlan", "Select a plan first."));
         return;
     }
 
@@ -35,12 +37,12 @@ void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
     auto* Gun = IsValid(Player) ? Player->GetBuildGun() : nullptr;
     if (!IsValid(Gun) || !Player->CanEquipBuildGun())
     {
-        Notify(TEXT("The local player cannot use the Build Gun here."));
+        Notify(LOCTEXT("BuildGunUnavailable", "The local player cannot use the Build Gun here."));
         return;
     }
 
     auto* Library = AFGBlueprintSubsystem::Get(GetWorld());
-    FString Error = TEXT("Blueprint library is unavailable.");
+    FText Error = NSLOCTEXT("ShadowBlueprintSource", "LibraryUnavailable", "The Blueprint library is unavailable.");
     auto* Source = IsValid(Library) ? ResolveBlueprintSource(*Library, *Plan, Error) : nullptr;
     if (!Source)
     {
@@ -52,7 +54,7 @@ void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
     if (FVector::DistSquared(Target.GetLocation(), Player->GetPawnViewLocation())
         > FMath::Square(static_cast<double>(Gun->GetDefaultBuildGunRange())))
     {
-        Notify(TEXT("Move within Build Gun range of the selected plan."));
+        Notify(LOCTEXT("PlanOutOfRange", "Move within Build Gun range of the selected plan."));
         return;
     }
 
@@ -60,7 +62,7 @@ void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
     if (Gun->IsEquipped() && (Gun->IsBlueprintDescriptorActive(Source) || IsValid(CurrentBlueprintPreview(*Gun)))
         && !Player->UnequipBuildGun())
     {
-        Notify(TEXT("Could not close the current Blueprint preview."));
+        Notify(LOCTEXT("CannotClosePreview", "Could not close the current Blueprint preview."));
         return;
     }
     PlanBuildPreview.Reset();
@@ -72,7 +74,7 @@ void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
         || !HasBlueprintSourceProof(*Preview, *Plan))
     {
         Player->UnequipBuildGun();
-        Notify(TEXT("Could not open the verified Blueprint preview."));
+        Notify(LOCTEXT("CannotOpenPreview", "Could not open the verified Blueprint preview."));
         return;
     }
 
@@ -85,7 +87,7 @@ void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
         || !Preview->GetActorTransform().Equals(Target, 0.01))
     {
         Player->UnequipBuildGun();
-        Notify(TEXT("Could not lock the Blueprint preview at the selected plan."));
+        Notify(LOCTEXT("CannotLockPreview", "Could not lock the Blueprint preview at the selected plan."));
         return;
     }
 
@@ -93,5 +95,8 @@ void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
     Preview->ValidatePlacementAndCost(Gun->GetInventory());
     PlanBuildPreview = Preview;
     PlanBuildId = Plan->Id;
-    Notify(FString::Printf(TEXT("Opened Blueprint preview [%s]."), *PlanBuildId.ToString()));
+    Notify(FText::Format(LOCTEXT("PreviewOpened", "Opened Blueprint preview [{Id}]."),
+        FFormatNamedArguments{{ TEXT("Id"), FText::AsCultureInvariant(PlanBuildId.ToString()) }}));
 }
+
+#undef LOCTEXT_NAMESPACE

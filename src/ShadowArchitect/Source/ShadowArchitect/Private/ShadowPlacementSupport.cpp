@@ -29,7 +29,9 @@ bool IsPlanSupportHit(const FHitResult& Hit)
 void AShadowPlanSubsystem::TogglePlacementSupport()
 {
     bUsePlanSupport = !bUsePlanSupport;
-    Notify(bUsePlanSupport ? TEXT("Placement support: World and plans.") : TEXT("Placement support: World only."));
+    Notify(bUsePlanSupport
+        ? NSLOCTEXT("ShadowPlacementSupport", "WorldAndPlans", "Placement support: World and plans.")
+        : NSLOCTEXT("ShadowPlacementSupport", "WorldOnly", "Placement support: World only."));
 }
 
 void AShadowPlanSubsystem::InstallPlacementSupportHooks()

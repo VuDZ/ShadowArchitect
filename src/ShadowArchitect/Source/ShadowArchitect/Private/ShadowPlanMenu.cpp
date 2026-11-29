@@ -116,13 +116,13 @@ void FShadowPlanMenu::Show()
     {
         if (auto* Owner = Plans.Get())
         {
-            Owner->Notify(TEXT("That plan is no longer available."));
+            Owner->Notify(LOCTEXT("PlanUnavailable", "That plan is no longer available."));
             Owner->ClosePlanMenu();
         }
         return;
     }
 
-    const FText Title = FText::FromString(Plan->BlueprintId);
+    const FText Title = FText::AsCultureInvariant(Plan->BlueprintId);
     const auto CancelButton = Button(LOCTEXT("Cancel", "Cancel (Esc)"), EPlanMenuAction::Cancel);
     auto Content = SNew(SVerticalBox);
     Content->AddSlot().AutoHeight().Padding(0, 0, 0, 12)
@@ -217,7 +217,8 @@ void FShadowPlanMenu::Cancel()
     if (auto* Owner = Plans.Get())
     {
         if (bPendingMove)
-            Owner->Notify(FString::Printf(TEXT("Cancelled move for plan [%s]."), *Target.ToString()));
+            Owner->Notify(FText::Format(LOCTEXT("MoveCancelled", "Cancelled move for plan [{Id}]."),
+                FFormatNamedArguments{{ TEXT("Id"), FText::AsCultureInvariant(Target.ToString()) }}));
         Owner->ClosePlanMenu();
     }
 }
@@ -242,7 +243,7 @@ FReply FShadowPlanMenu::Choose(EPlanMenuAction Action, FText Label)
         if (Action != EPlanMenuAction::Cancel && !FindTarget())
         {
             Owner->ClosePlanMenu();
-            Owner->Notify(TEXT("That plan is no longer available."));
+            Owner->Notify(LOCTEXT("PlanUnavailable", "That plan is no longer available."));
             return FReply::Handled();
         }
         switch (Action)
@@ -252,11 +253,13 @@ FReply FShadowPlanMenu::Choose(EPlanMenuAction Action, FText Label)
             bPendingMove = true;
             Hide();
             auto* PC = Player.Get();
-            const FString MenuKey = PC
-                ? Owner->KeybindingHint(*PC, TEXT("ShadowArchitect.OpenPlanMenu")) : FString();
-            const FString Confirm = MenuKey.IsEmpty() ? TEXT("Open the plan menu again to confirm.")
-                : FString::Printf(TEXT("Press %s to open move confirmation."), *MenuKey);
-            Owner->Notify(FString::Printf(TEXT("Select a Blueprint in the Build Gun and aim at the destination. For fine adjustment, lock the preview with H and use the arrow keys (default bindings). %s Press Esc to cancel."), *Confirm));
+            const FText MenuKey = PC ? Owner->KeybindingHint(*PC, TEXT("ShadowArchitect.OpenPlanMenu")) : FText();
+            const FText Confirm = MenuKey.IsEmpty()
+                ? LOCTEXT("MoveConfirmGeneric", "Open the plan menu again to confirm.")
+                : FText::Format(LOCTEXT("MoveConfirmWithKey", "Press {Key} to open move confirmation."),
+                    FFormatNamedArguments{{ TEXT("Key"), MenuKey }});
+            Owner->Notify(FText::Format(LOCTEXT("MoveInstructions", "Select a Blueprint in the Build Gun and aim at the destination. For fine adjustment, lock the preview with H and use the arrow keys (default bindings). {Confirm} Press Esc to cancel."),
+                FFormatNamedArguments{{ TEXT("Confirm"), Confirm }}));
             break;
         }
         case EPlanMenuAction::ConfirmMove:
@@ -326,7 +329,7 @@ void AShadowPlanSubsystem::OpenPlanMenu()
         if (!Target.IsValid()) Target = AlignmentPlan;
         if (!Target.IsValid())
         {
-            Notify(TEXT("No visible plan under the crosshair."));
+            Notify(NSLOCTEXT("ShadowPlan", "NoPlanUnderCrosshair", "No visible plan under the crosshair."));
             return;
         }
         auto Menu = MakeShared<FShadowPlanMenu>(*this, *PC, *GameViewport, Target);

@@ -115,5 +115,5 @@ void AShadowPlanSubsystem::SelectPlanUnderCrosshair()
         SelectPlan(*Plan);
         return;
     }
-    Notify(TEXT("No visible plan under the crosshair."));
+    Notify(NSLOCTEXT("ShadowPlan", "NoPlanUnderCrosshair", "No visible plan under the crosshair."));
 }

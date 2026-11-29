@@ -3,7 +3,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "Components/TextRenderComponent.h"
+#include "Components/WidgetComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "FGFactorySettings.h"
@@ -13,6 +13,8 @@
 #include "Materials/MaterialInstance.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Styling/CoreStyle.h"
+#include "Widgets/Text/STextBlock.h"
 
 namespace
 {
@@ -81,18 +83,25 @@ void AShadowProjection::SetSelectionMarker(const FBox& Footprint)
         return;
     }
 
-    // Keep the marker outside the instance components replaced when changing display mode.
-    SelectionMarker = NewObject<UTextRenderComponent>(this, NAME_None, RF_Transient);
+    // Slate can render translated glyphs while the marker stays anchored to the plan.
+    SelectionMarker = NewObject<UWidgetComponent>(this, NAME_None, RF_Transient);
     SelectionMarker->SetupAttachment(GetRootComponent());
     SelectionMarker->SetMobility(EComponentMobility::Movable);
     SelectionMarker->SetAbsolute(false, true, true);
     const FVector Center = Footprint.GetCenter();
     SelectionMarker->SetRelativeLocation(FVector(Center.X, Center.Y, Footprint.Max.Z + 24.0));
-    SelectionMarker->SetText(NSLOCTEXT("ShadowArchitect", "SelectedPlanMarker", "SELECTED"));
-    SelectionMarker->SetHorizontalAlignment(EHTA_Center);
-    SelectionMarker->SetVerticalAlignment(EVRTA_TextBottom);
-    SelectionMarker->SetTextRenderColor(FColor(255, 198, 75));
-    SelectionMarker->SetWorldSize(32.0f);
+    SelectionMarker->SetWidgetSpace(EWidgetSpace::World);
+    SelectionMarker->SetPivot(FVector2D(0.5, 1.0));
+    SelectionMarker->SetDrawAtDesiredSize(true);
+    SelectionMarker->SetBlendMode(EWidgetBlendMode::Transparent);
+    SelectionMarker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    SelectionMarker->SetGenerateOverlapEvents(false);
+    SelectionMarker->SetSlateWidget(
+        SNew(STextBlock)
+        .Text(NSLOCTEXT("ShadowArchitect", "SelectedPlanMarker", "SELECTED"))
+        .Font(FCoreStyle::GetDefaultFontStyle("Bold", 24))
+        .ColorAndOpacity(FLinearColor(FColor(255, 198, 75)))
+        .Visibility(EVisibility::HitTestInvisible));
     SelectionMarker->SetCanEverAffectNavigation(false);
     SelectionMarker->SetCastShadow(false);
     SelectionMarker->RegisterComponent();
