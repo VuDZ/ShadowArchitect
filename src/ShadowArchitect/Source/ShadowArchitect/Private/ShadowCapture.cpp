@@ -3,6 +3,8 @@
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableConveyorBelt.h"
 #include "Buildables/FGBuildableManufacturer.h"
+#include "Buildables/FGBuildablePassthrough.h"
+#include "Buildables/FGBuildablePipeline.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SplineMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -16,6 +18,8 @@
 #include "Hologram/FGConveyorBeltHologram.h"
 #include "Hologram/FGConveyorLiftHologram.h"
 #include "Hologram/FGFoundationHologram.h"
+#include "Hologram/FGPassthroughHologram.h"
+#include "Hologram/FGPipelineHologram.h"
 #include "Materials/MaterialInstance.h"
 #include "UObject/UnrealType.h"
 
@@ -27,6 +31,60 @@ bool Measurable(const FBox& Box)
 {
     return Box.IsValid && !Box.Min.ContainsNaN() && !Box.Max.ContainsNaN()
         && Box.GetSize().GetMin() > UE_SMALL_NUMBER;
+}
+
+bool CaptureSplineMesh(const USplineMeshComponent& Mesh, const FTransform& InPart, FShadowPart& Part)
+{
+    UStaticMesh* Asset = Mesh.GetStaticMesh();
+    if (!IsValid(Asset) || !Asset->IsAsset()) return false;
+    auto& Segment = Part.SplineMeshes.AddDefaulted_GetRef();
+    Segment.Asset = Asset;
+    Segment.InPart = InPart;
+    Segment.Start = { Mesh.GetStartPosition(), Mesh.GetStartTangent(), Mesh.GetStartScale(), Mesh.GetStartOffset(), Mesh.GetStartRoll() };
+    Segment.End = { Mesh.GetEndPosition(), Mesh.GetEndTangent(), Mesh.GetEndScale(), Mesh.GetEndOffset(), Mesh.GetEndRoll() };
+    Segment.Up = Mesh.GetSplineUpDir();
+    Segment.BoundaryMin = Mesh.SplineBoundaryMin;
+    Segment.BoundaryMax = Mesh.SplineBoundaryMax;
+    Segment.ForwardAxis = Mesh.GetForwardAxis();
+    Segment.bSmooth = Mesh.bSmoothInterpRollScale;
+    return Segment.IsValid();
+}
+
+bool IsPipeHole(const AFGBuildablePassthrough* Hole)
+{
+    return Hole && Hole->GetConnectionClass() && Hole->GetConnectionClass()->IsChildOf(UFGPipeConnectionComponent::StaticClass());
+}
+
+bool CapturePipeHole(const AFGBuildablePassthrough& Hole, float Thickness, const FTransform& InPlan, FShadowPart& Part)
+{
+    const float Step = Hole.GetMidMeshLength();
+    auto* Cap = Hole.GetCapMesh();
+    if (!IsValid(Cap) || !FMath::IsFinite(Thickness) || Thickness <= 0 || !FMath::IsFinite(Step) || Step <= 0
+        || !InPlan.IsValid() || Thickness / Step > 1024.0f) return false;
+    const int32 Middle = FMath::RoundToInt(Thickness / Step);
+    auto* Tube = Hole.GetMidMesh();
+    if (Middle > 0 && !IsValid(Tube)) return false;
+
+    // Same local cap and tube poses as BuildStaticMeshesForPassthrough. Blueprint previews can omit all of these meshes.
+    FBox Bounds(ForceInit);
+    const auto Add = [&](UStaticMesh& Mesh, const FRotator& Rotation, const FVector& Position)
+    {
+        const FTransform Pose(Rotation, Position);
+        Part.Meshes.Add({ &Mesh, Pose });
+        Bounds += Mesh.GetBoundingBox().TransformBy(Pose);
+    };
+    const FVector CapOffset = FVector(0, 0, Thickness * 0.5 - 3.0) + Hole.GetEndCapTranslation();
+    Add(*Cap, FRotator(0, 0, 180) + Hole.GetEndCapRotation(), -CapOffset);
+    Add(*Cap, Hole.GetEndCapRotation(), CapOffset);
+    for (int32 Index = 0; Index < Middle; ++Index)
+        Add(*Tube, Hole.GetMidMeshRotation(), FVector(0, 0, Index * Step - Thickness * 0.5));
+    if (!Measurable(Bounds)) return false;
+    Part.InPlan = InPlan;
+    Part.SourceClass = Hole.GetClass()->GetPathName();
+    Part.BoundsCenter = Bounds.GetCenter();
+    Part.BoundsSize = Bounds.GetSize();
+    Part.PipeHoleThickness = Thickness;
+    return true;
 }
 
 bool CaptureBuildingIndicator(const UStaticMeshComponent& Component, const FTransform& Anchor,
@@ -63,7 +121,7 @@ bool CaptureBuildingIndicator(const UStaticMeshComponent& Component, const FTran
 }
 
 bool CapturePart(USceneComponent& Root, const FTransform& Anchor, FShadowPart& Part,
-    const AFGBuildable* BlueprintSource, bool bCaptureMeshes, FShadowPlacement* Building = nullptr)
+    const AFGBuildable* BlueprintSource, bool bCaptureMeshes, FShadowPlacement* Building = nullptr, bool bPipe = false)
 {
     const FTransform Frame = Root.GetComponentTransform();
     Part.InPlan = Frame.GetRelativeTransform(Anchor);
@@ -84,6 +142,11 @@ bool CapturePart(USceneComponent& Root, const FTransform& Anchor, FShadowPart& P
         if (!Measurable(VisualBounds)) continue;
         Bounds += VisualBounds;
         if (!bCaptureMeshes) continue;
+        if (const auto* Segment = Cast<USplineMeshComponent>(Static); Segment && bPipe)
+        {
+            if (!CaptureSplineMesh(*Segment, InPart, Part)) return false;
+            continue;
+        }
         if (!Static || Static->IsA<USplineMeshComponent>() || !IsValid(Static->GetStaticMesh())
             || !Static->GetStaticMesh()->IsAsset())
         {
@@ -111,6 +174,7 @@ bool CapturePart(USceneComponent& Root, const FTransform& Anchor, FShadowPart& P
     if (BlueprintSource && !Measurable(Bounds))
         Bounds = BlueprintSource->CalculateComponentsBoundingBoxInLocalSpace(true, false);
     if (!Measurable(Bounds) || !Part.InPlan.IsValid()) return false;
+    if (bCaptureMeshes && bPipe && (bNeedsProxy || Part.SplineMeshes.IsEmpty())) return false;
     if (!BlueprintSource && (bNeedsProxy || Part.Meshes.IsEmpty())) return false;
     if (bNeedsProxy) Part.Meshes.Reset();
     Part.BoundsCenter = Bounds.GetCenter();
@@ -231,15 +295,24 @@ bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& P
         }
     }
     const FTransform Anchor = Preview.GetActorTransform();
+    TMap<const AFGBuildable*, int32> HoleParts;
+    TArray<TPair<int32, const AFGBuildablePipeline*>> Pipes;
     for (const auto& Pair : Preview.mBuildableToNewRoot)
     {
+        auto* Source = Pair.Key.Get();
+        auto* Root = Pair.Value.Get();
+        const auto* Hole = Cast<AFGBuildablePassthrough>(Source);
+        const auto* Pipe = Cast<AFGBuildablePipeline>(Source);
         FShadowPart& Part = Parts.AddDefaulted_GetRef();
-        if (!IsValid(Pair.Key.Get()) || !IsValid(Pair.Value.Get()) || !Pair.Value->IsRegistered()
-            || !CapturePart(*Pair.Value.Get(), Anchor, Part, Pair.Key.Get(), Placement != nullptr))
+        const bool bCaptured = IsValid(Source) && IsValid(Root) && Root->IsRegistered()
+            && (IsPipeHole(Hole)
+                ? CapturePipeHole(*Hole, Hole->GetSnappedBuildingThickness(), Root->GetComponentTransform().GetRelativeTransform(Anchor), Part)
+                : CapturePart(*Root, Anchor, Part, Source, Placement != nullptr, nullptr, Pipe != nullptr));
+        if (!bCaptured)
         {
             if (Error)
                 *Error = FText::Format(LOCTEXT("IncompletePreview", "Incomplete preview, no plan placed. Object: {Object}"),
-                    FFormatNamedArguments{{ TEXT("Object"), FText::AsCultureInvariant(GetNameSafe(Pair.Key.Get())) }});
+                    FFormatNamedArguments{{ TEXT("Object"), FText::AsCultureInvariant(GetNameSafe(Source)) }});
             Parts.Reset();
             if (Placement)
             {
@@ -249,15 +322,29 @@ bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& P
             }
             return false;
         }
-        Part.SourceClass = Pair.Key->GetClass()->GetPathName();
+        Part.SourceClass = Source->GetClass()->GetPathName();
         if (Placement)
         {
-            CaptureConveyorPorts(*Pair.Key.Get(), Part.InPlan, Placement->ConveyorPorts);
-            CapturePipePorts(*Pair.Key.Get(), Part.InPlan, Placement->PipePorts);
-            if (const auto* Belt = Cast<AFGBuildableConveyorBelt>(Pair.Key.Get()))
+            if (Part.PipeHoleThickness > 0) HoleParts.Add(Source, Parts.Num() - 1);
+            if (Pipe) Pipes.Emplace(Parts.Num() - 1, Pipe);
+            CaptureConveyorPorts(*Source, Part.InPlan, Placement->ConveyorPorts);
+            CapturePipePorts(*Source, Part.InPlan, Placement->PipePorts);
+            if (const auto* Belt = Cast<AFGBuildableConveyorBelt>(Source))
                 CaptureConveyorFlow(*Belt, Part.InPlan, Placement->ConveyorFlowArrows);
         }
     }
+    for (const auto& Entry : Pipes)
+        for (auto* Hole : Entry.Value->GetSnappedPassthroughs())
+        {
+            const int32* Index = HoleParts.Find(Hole);
+            if (!Index) continue;
+            for (bool bUpper : { false, true })
+            {
+                const auto* Port = bUpper ? Hole->GetTopSnappedConnection<UFGPipeConnectionComponentBase>()
+                    : Hole->GetBottomSnappedConnection<UFGPipeConnectionComponentBase>();
+                if (Port && Port->GetOwner() == Entry.Value) Parts[Entry.Key].PipeJoins.Add({ {}, *Index, {}, bUpper });
+            }
+        }
     return true;
 }
 }
@@ -277,6 +364,13 @@ bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FTex
     return true;
 }
 
+bool IsPipeFloorHolePreview(const AFGHologram& Preview)
+{
+    const auto Class = Preview.GetBuildClass();
+    return Preview.IsA<AFGPassthroughHologram>() && Class
+        && IsPipeHole(Cast<AFGBuildablePassthrough>(Class->GetDefaultObject()));
+}
+
 bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
 {
     if (Preview.IsA<AFGConveyorAttachmentHologram>() || Preview.IsA<AFGConveyorLiftHologram>())
@@ -287,8 +381,11 @@ bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
     const auto* Buildable = Cast<AFGBuildableHologram>(&Preview);
     const auto BuildClass = Preview.GetBuildClass();
     const auto Recipe = Preview.GetRecipe();
+    const auto* Hole = Preview.IsA<AFGPassthroughHologram>() && BuildClass
+        ? Cast<AFGBuildablePassthrough>(BuildClass->GetDefaultObject()) : nullptr;
+    const bool bPipeHole = IsPipeHole(Hole);
     if (!Buildable || !BuildClass || !Recipe || (!Preview.IsA<AFGFoundationHologram>()
-        && !BuildClass->IsChildOf(AFGBuildableManufacturer::StaticClass())))
+        && !bPipeHole && !BuildClass->IsChildOf(AFGBuildableManufacturer::StaticClass())))
     {
         Error = NSLOCTEXT("ShadowPlanningMode", "Unsupported", "Planning mode cannot place this type yet. Turn it off to build.");
         return false;
@@ -306,7 +403,21 @@ bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
     auto* Root = Preview.GetRootComponent();
     const FTransform Anchor = Preview.GetActorTransform();
     FShadowPart Part;
-    if (!IsValid(Root) || !Root->IsRegistered() || !Anchor.IsValid() || !CapturePart(*Root, Anchor, Part, nullptr, true, &Out))
+    bool bCaptured = false;
+    if (bPipeHole)
+    {
+        const auto* Thickness = FindFProperty<FFloatProperty>(AFGPassthroughHologram::StaticClass(), TEXT("mSnappedBuildingThickness"));
+        bCaptured = Thickness && Preview.CanConstruct()
+            && CapturePipeHole(*Hole, Thickness->GetPropertyValue_InContainer(&Preview), FTransform::Identity, Part);
+        if (!bCaptured)
+        {
+            Error = LOCTEXT("PipeHoleNeedsFoundation", "Snap the pipe floor hole to a foundation before placing its plan.");
+            return false;
+        }
+    }
+    else if (IsValid(Root) && Root->IsRegistered() && Anchor.IsValid())
+        bCaptured = CapturePart(*Root, Anchor, Part, nullptr, true, &Out);
+    if (!bCaptured || !Anchor.IsValid())
     {
         Error = LOCTEXT("BuildingGeometryUnavailable", "The building preview has no complete mesh geometry to place as a plan.");
         return false;
@@ -364,20 +475,9 @@ bool CaptureBelt(AFGConveyorBeltHologram& Preview, FShadowPlacement& Out, FText&
     for (const auto* Mesh : Meshes)
     {
         if (!IsValid(Mesh) || !Mesh->IsRegistered() || !Mesh->IsVisible()) continue;
-        const UStaticMesh* Asset = Mesh->GetStaticMesh();
-        if (!IsValid(Asset) || !Asset->IsAsset()) return false;
-        auto& Segment = Part.SplineMeshes.AddDefaulted_GetRef();
-        Segment.Asset = Mesh->GetStaticMesh();
-        Segment.InPart = Mesh->GetComponentTransform().GetRelativeTransform(Anchor);
-        Segment.Start = { Mesh->GetStartPosition(), Mesh->GetStartTangent(), Mesh->GetStartScale(), Mesh->GetStartOffset(), Mesh->GetStartRoll() };
-        Segment.End = { Mesh->GetEndPosition(), Mesh->GetEndTangent(), Mesh->GetEndScale(), Mesh->GetEndOffset(), Mesh->GetEndRoll() };
-        Segment.Up = Mesh->GetSplineUpDir();
-        Segment.BoundaryMin = Mesh->SplineBoundaryMin;
-        Segment.BoundaryMax = Mesh->SplineBoundaryMax;
-        Segment.ForwardAxis = Mesh->GetForwardAxis();
-        Segment.bSmooth = Mesh->bSmoothInterpRollScale;
-        if (!Segment.IsValid()) return false;
-        Bounds += Mesh->CalcBounds(Segment.InPart).GetBox();
+        const FTransform InPart = Mesh->GetComponentTransform().GetRelativeTransform(Anchor);
+        if (!CaptureSplineMesh(*Mesh, InPart, Part)) return false;
+        Bounds += Mesh->CalcBounds(InPart).GetBox();
     }
     if (!Measurable(Bounds) || Part.SplineMeshes.IsEmpty()) return false;
     const auto* Outlet = First->GetDirection() == EFactoryConnectionDirection::FCD_OUTPUT ? First : Second;
@@ -394,6 +494,53 @@ bool CaptureBelt(AFGConveyorBeltHologram& Preview, FShadowPlacement& Out, FText&
     Out.Transform = Anchor;
     Out.Id = FGuid::NewGuid();
     Out.Parts.Add(MoveTemp(Part));
+    return true;
+}
+
+AFGBuildablePassthrough* PlanningPipeHole(const AFGPipelineHologram& Preview, int32 Index)
+{
+    const auto* Array = FindFProperty<FArrayProperty>(AFGPipelineHologram::StaticClass(), TEXT("mSnappedPassthroughs"));
+    const auto* Item = Array ? CastField<FObjectPropertyBase>(Array->Inner) : nullptr;
+    if (!Item) return nullptr;
+    FScriptArrayHelper Snaps(Array, Array->ContainerPtrToValuePtr<void>(&Preview));
+    return Snaps.IsValidIndex(Index) ? Cast<AFGBuildablePassthrough>(Item->GetObjectPropertyValue(Snaps.GetRawPtr(Index))) : nullptr;
+}
+
+bool CapturePipe(AFGPipelineHologram& Preview, FShadowPlacement& Out, FText& Error)
+{
+    Error = LOCTEXT("PipeShapeUnavailable", "The pipe preview has no complete shape or supports to place as a plan.");
+    const FTransform Anchor = Preview.GetActorTransform();
+    auto* Root = Preview.GetRootComponent();
+    const auto Recipe = Preview.GetRecipe();
+    const auto Class = Preview.GetBuildClass();
+    const auto* Spline = Preview.FindComponentByClass<USplineComponent>();
+    if (!Recipe || !Class || !IsValid(Root) || !Root->IsRegistered() || !IsValid(Spline) || Preview.IsUpgrade() || !Preview.CanConstruct()
+        || !Anchor.IsValid()) return false;
+    auto& Part = Out.Parts.AddDefaulted_GetRef();
+    if (!CapturePart(*Root, Anchor, Part, nullptr, true, &Out, true)) return false;
+    Part.SourceClass = Class->GetPathName();
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        const auto* Hole = PlanningPipeHole(Preview, Index);
+        if (!IsPipeHole(Hole)) continue;
+        const auto Point = Spline->GetLocationAtDistanceAlongSpline(Index == 0 ? 0 : Spline->GetSplineLength(), ESplineCoordinateSpace::World);
+        const bool bUpper = Hole->GetActorTransform().InverseTransformPosition(Point).Z >= 0;
+        Part.PipeJoins.Add({ {}, INDEX_NONE, FSoftObjectPath(Hole), bUpper });
+    }
+    for (auto* Child : Preview.GetHologramChildren())
+    {
+        if (!IsValid(Child) || Child->IsHidden() || Child->IsDisabled()) continue;
+        auto* ChildRoot = Child->GetRootComponent();
+        const auto ChildClass = Child->GetBuildClass();
+        auto& Support = Out.Parts.AddDefaulted_GetRef();
+        if (!IsValid(ChildRoot) || !ChildRoot->IsRegistered() || !ChildClass
+            || !CapturePart(*ChildRoot, Anchor, Support, nullptr, true, &Out)) return false;
+        Support.SourceClass = ChildClass->GetPathName();
+    }
+    Out.BlueprintId = UFGRecipe::GetRecipeName(Recipe).ToString();
+    Out.BuildingRecipe = FSoftClassPath(Recipe.Get());
+    Out.Transform = Anchor;
+    Out.Id = FGuid::NewGuid();
     return true;
 }
 

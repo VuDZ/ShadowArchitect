@@ -485,6 +485,22 @@ msgctxt "ShadowPlanningMode,Unsupported"
 msgid "Planning mode cannot place this type yet. Turn it off to build."
 msgstr "Этот тип пока нельзя разместить в режиме планирования. Выключите режим, чтобы строить."
 
+msgctxt "ShadowCapture,PipeHoleNeedsFoundation"
+msgid "Snap the pipe floor hole to a foundation before placing its plan."
+msgstr "Привяжите проход для трубы к фундаменту, затем разместите план."
+
+msgctxt "ShadowCapture,PipePreviewUnavailable"
+msgid "Aim the pipe preview at a valid surface or pipe connection."
+msgstr "Наведите трубу на подходящую поверхность или порт."
+
+msgctxt "ShadowCapture,PipeShapeUnavailable"
+msgid "The pipe preview has no complete shape or supports to place as a plan."
+msgstr "Не удалось сохранить полную форму трубы и её опор."
+
+msgctxt "ShadowPlan,PipeHoleChanged"
+msgid "A planned pipe floor hole moved or its port is already used. Aim at the hole again."
+msgstr "Проход для трубы перемещён или его порт уже занят. Наведите трубу на проход заново."
+
 msgctxt "ShadowRoofStack,AimAtRoof"
 msgid "Aim at the top of a flat metal roof or concrete 1 m slab."
 msgstr "Наведитесь на верх плоской металлической крыши или бетонной плиты 1 м."

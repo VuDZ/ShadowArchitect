@@ -8,11 +8,19 @@ class AFGBuildGun;
 class AFGBlueprintHologram;
 class APlayerController;
 
+struct FRoofStackPipeJoin
+{
+    FGuid HolePlan;
+    int32 HolePart = INDEX_NONE;
+    bool bUpper = false;
+};
+
 struct FRoofStackPart
 {
     FString SourceClass;
     FTransform Relative;
     FBox Bounds;
+    TArray<FRoofStackPipeJoin> PipeJoins;
 };
 
 struct FRoofStackPlan

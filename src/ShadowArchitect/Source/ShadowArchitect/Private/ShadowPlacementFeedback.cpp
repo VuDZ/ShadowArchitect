@@ -300,6 +300,7 @@ private:
 void AShadowPlanSubsystem::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    RefreshPipeSnapTargets();
     RefreshPlacementFeedback();
 }
 

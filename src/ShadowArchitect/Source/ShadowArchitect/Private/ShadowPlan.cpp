@@ -14,6 +14,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Hologram/FGBlueprintHologram.h"
 #include "Hologram/FGConveyorBeltHologram.h"
+#include "Hologram/FGPipelineHologram.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
@@ -183,22 +184,31 @@ void AShadowPlanSubsystem::PlaceBuilding(AFGHologram& Preview)
     Notify(Result);
 }
 
-void AShadowPlanSubsystem::PlaceBelt(AFGConveyorBeltHologram& Preview)
+void AShadowPlanSubsystem::PlaceSpline(AFGSplineHologram& Preview)
 {
-    bForwardBeltRelease = false;
+    bForwardSplineRelease = false;
     FText Result;
     FShadowPlacement Plan;
-    if (CaptureBelt(Preview, Plan, Result)) AddCapturedPlan(MoveTemp(Plan), Result);
+    const bool bPipe = Preview.IsA<AFGPipelineHologram>();
+    const bool bCaptured = bPipe
+        ? CapturePipe(static_cast<AFGPipelineHologram&>(Preview), Plan, Result)
+        : CaptureBelt(static_cast<AFGConveyorBeltHologram&>(Preview), Plan, Result);
+    if (bCaptured)
+    {
+        if (!bPipe || ResolvePlannedPipeJoins(Plan)) AddCapturedPlan(MoveTemp(Plan), Result);
+        else Result = LOCTEXT("PipeHoleChanged", "A planned pipe floor hole moved or its port is already used. Aim at the hole again.");
+    }
     Notify(Result);
 
     // Finish the native step notification before resetting its live preview for the next belt.
     GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this,
-        [this, Belt = TWeakObjectPtr<AFGConveyorBeltHologram>(&Preview)]
+        [this, Spline = TWeakObjectPtr<AFGSplineHologram>(&Preview)]
         {
-            auto* Current = Belt.Get();
-            if (!Current || PlanningBelt.Get() != Current) return;
+            auto* Current = Spline.Get();
+            if (!Current || PlanningSpline.Get() != Current) return;
             Current->ResetBuildSteps();
-            PlanningBelt.Reset();
+            PlanningSpline.Reset();
+            ClearPipeSnapTargets();
         }));
 }
 
@@ -212,9 +222,11 @@ void AShadowPlanSubsystem::TogglePlanningMode()
     bPlanningMode = !bPlanningMode;
     if (!bPlanningMode)
     {
-        if (auto* Belt = PlanningBelt.Get()) Belt->ResetBuildSteps();
-        PlanningBelt.Reset();
-        bForwardBeltRelease = false;
+        if (auto* Spline = PlanningSpline.Get()) Spline->ResetBuildSteps();
+        PlanningSpline.Reset();
+        bForwardSplineRelease = false;
+        ClearPipeSnapTargets();
+        ClearHoleFoundationTarget();
     }
     UE_LOG(LogShadowArchitect, Display, TEXT("Planning mode enabled=%d"), bPlanningMode);
 }
@@ -324,6 +336,7 @@ bool AShadowPlanSubsystem::TryMovePlan(const FGuid& Id)
         Notify(LOCTEXT("MoveFailed", "Cannot move plan."));
         return false;
     }
+    if (!Plan->Transform.Equals(Target, 0.01)) DetachExternalPipeJoins(Id);
     Plan->Transform = Target;
     Notify(FText::Format(LOCTEXT("Moved", "Moved {Blueprint} [{Id}] to {Position} cm"),
         FFormatNamedArguments{
@@ -347,6 +360,7 @@ void AShadowPlanSubsystem::DeletePlan(const FGuid& Id)
     if (auto View = Views.FindRef(Id); View.IsValid()) View->Destroy();
     Views.Remove(Id);
     Plans.RemoveAt(Index);
+    DetachExternalPipeJoins(Id);
     Notify(FText::Format(LOCTEXT("Removed", "Removed plan [{Id}]."),
         FFormatNamedArguments{{ TEXT("Id"), FText::AsCultureInvariant(Id.ToString()) }}));
     if (Selected == Id) SetSelectedPlan(nullptr);
@@ -488,6 +502,8 @@ void AShadowPlanSubsystem::PostLoadGame_Implementation(int32 SaveVersion, int32 
 
 void AShadowPlanSubsystem::EndPlay(const EEndPlayReason::Type Reason)
 {
+    ClearPipeSnapTargets();
+    ClearHoleFoundationTarget();
     PlacementFeedback.Reset();
     GetWorldTimerManager().ClearTimer(InputRetry);
     PlanningControls.Reset();

@@ -140,6 +140,11 @@ bool ReadRoofStackPlans(UWorld& World, TArray<FRoofStackPlan>& Out)
     const auto* Source = Part ? FindFProperty<FStrProperty>(Part->Struct, TEXT("SourceClass")) : nullptr;
     const auto* Center = Part ? FindFProperty<FStructProperty>(Part->Struct, TEXT("BoundsCenter")) : nullptr;
     const auto* Size = Part ? FindFProperty<FStructProperty>(Part->Struct, TEXT("BoundsSize")) : nullptr;
+    const auto* Joins = Part ? FindFProperty<FArrayProperty>(Part->Struct, TEXT("PipeJoins")) : nullptr;
+    const auto* Join = Joins ? CastField<FStructProperty>(Joins->Inner) : nullptr;
+    const auto* HolePlan = Join ? FindFProperty<FStructProperty>(Join->Struct, TEXT("HolePlan")) : nullptr;
+    const auto* HolePart = Join ? FindFProperty<FIntProperty>(Join->Struct, TEXT("HolePart")) : nullptr;
+    const auto* Upper = Join ? FindFProperty<FBoolProperty>(Join->Struct, TEXT("bUpper")) : nullptr;
     if (!Id || !Anchor || !Name || !Proof || !Relative || !Source || !Center || !Size) return false;
     Out.Reset();
     FScriptArrayHelper Records(Plans, Plans->ContainerPtrToValuePtr<void>(*It));
@@ -159,6 +164,16 @@ bool ReadRoofStackPlans(UWorld& World, TArray<FRoofStackPlan>& Out)
             const FVector Extent = *Size->ContainerPtrToValuePtr<FVector>(PartRecord) * 0.5;
             Plan.Parts.Add({ Source->GetPropertyValue_InContainer(PartRecord),
                 *Relative->ContainerPtrToValuePtr<FTransform>(PartRecord), FBox(Mid - Extent, Mid + Extent) });
+            if (HolePlan && HolePart && Upper)
+            {
+                FScriptArrayHelper JoinRecords(Joins, Joins->ContainerPtrToValuePtr<void>(PartRecord));
+                for (int32 J = 0; J < JoinRecords.Num(); ++J)
+                {
+                    const auto* Data = JoinRecords.GetRawPtr(J);
+                    Plan.Parts.Last().PipeJoins.Add({ *HolePlan->ContainerPtrToValuePtr<FGuid>(Data),
+                        HolePart->GetPropertyValue_InContainer(Data), Upper->GetPropertyValue_InContainer(Data) });
+                }
+            }
         }
     }
     return true;

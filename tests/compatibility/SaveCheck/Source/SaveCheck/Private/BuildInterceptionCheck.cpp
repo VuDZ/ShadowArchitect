@@ -1,5 +1,8 @@
 #include "Algo/Count.h"
 #include "Buildables/FGBuildable.h"
+#include "Buildables/FGBuildableFoundation.h"
+#include "Buildables/FGBuildablePassthrough.h"
+#include "Buildables/FGBuildablePipeline.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SplineMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -32,6 +35,7 @@
 #include "Hologram/FGBlueprintHologram.h"
 #include "Hologram/FGConveyorBeltHologram.h"
 #include "Hologram/FGFoundationHologram.h"
+#include "Hologram/FGPipelineHologram.h"
 #include "HAL/FileManager.h"
 #include "InputKeyEventArgs.h"
 #include "Interfaces/IPluginManager.h"
@@ -54,6 +58,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckBuildInterception, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningMode, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningPipe, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPipeFloor, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningBlueprint, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckBuildingPlan, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningBelt, Log, All);
@@ -292,7 +297,8 @@ struct FInterceptionCheck
                     FMath::RoundToInt(Location.Y), FMath::RoundToInt(Location.Z)).ToString()));
         };
         for (TActorIterator<AFGBuildable> It(&World); It; ++It)
-            Add(It->GetClass(), It->GetActorLocation());
+            if (It->HasActorBegunPlay() || !It->HasAnyFlags(RF_Transient))
+                Add(It->GetClass(), It->GetActorLocation());
         if (auto* Lightweights = AFGLightweightBuildableSubsystem::Get(&World))
             for (const auto& Entry : Lightweights->GetAllLightweightBuildableInstances())
                 for (const auto& Data : Entry.Value)
@@ -914,6 +920,504 @@ struct FPlanningPipeCheck
         return ++Wait < 500 || Finish(false, TEXT("world timeout"));
     }
 };
+
+struct FPipeFloorCheck
+{
+    enum class EStep { Ready, PlanFoundation, BuildHole, BuildTop, BuildBottom, Blueprint };
+    EStep Step = EStep::Ready;
+    FInterceptionCheck Fixture;
+    TSubclassOf<UFGRecipe> HoleRecipe, PipeRecipe, JunctionRecipe;
+    TWeakObjectPtr<AFGBuildablePassthrough> Hole;
+    TWeakObjectPtr<AFGBuildablePipeline> TopPipe;
+    FString FrameDir;
+    FString OutputSlot;
+    bool bSeed = false;
+    bool bWithoutHole = false;
+    bool bDirect = false;
+    bool bReload = false;
+    int32 Age = 0;
+    int32 Wait = 0;
+    int32 PlansBefore = 0;
+    FStock InventoryBefore;
+    TSet<FString> BuildingsBefore;
+    FVector TargetAim;
+    FGuid PlannedHole;
+    FVector HoleLocation;
+    static constexpr TCHAR BlueprintName[] = TEXT("SAQ_PipeFloor");
+    static constexpr TCHAR ControlBlueprintName[] = TEXT("SAQ_PipeWithoutHole");
+
+    bool Finish(bool bPass, const TCHAR* Reason) const
+    {
+        UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("pass=%d seed=%d without_hole=%d step=%d result=%s"),
+            bPass, bSeed, bWithoutHole, int32(Step), Reason);
+        FPlatformMisc::RequestExit(false);
+        return false;
+    }
+
+    bool Next(EStep NextStep)
+    {
+        Age = 0;
+        Step = NextStep;
+        return true;
+    }
+
+    static TArray<FString> SplineShapes(const AActor& View, const FTransform& Anchor)
+    {
+        TArray<FString> Shapes;
+        const TInlineComponentArray<USplineMeshComponent*> Meshes(&View);
+        for (const auto* Mesh : Meshes)
+        {
+            if (!Mesh->IsRegistered() || !Mesh->IsVisible() || !Mesh->GetStaticMesh()) continue;
+            const auto Pose = Mesh->GetComponentTransform().GetRelativeTransform(Anchor);
+            Shapes.Add(FString::Printf(TEXT("%s|%s|%s|%s|%s|%s"), *Mesh->GetStaticMesh()->GetPathName(),
+                *Pose.ToString(), *Mesh->GetStartPosition().ToString(), *Mesh->GetEndPosition().ToString(),
+                *Mesh->GetStartTangent().ToString(), *Mesh->GetEndTangent().ToString()));
+        }
+        Shapes.Sort();
+        return Shapes;
+    }
+
+    static const AActor* FindPipeView(UWorld& World, const FRoofStackPlan& Plan)
+    {
+        if (Plan.Parts.Num() != 1 || !Plan.Parts[0].SourceClass.Contains(TEXT("FoundationPassthrough_Pipe")))
+            return PlanningProjection(World, Plan.Anchor);
+        auto* Class = FindObject<UClass>(nullptr, TEXT("/Script/ShadowArchitect.ShadowProjection"));
+        for (TActorIterator<AActor> It(&World, Class); It; ++It)
+        {
+            if (!It->GetActorTransform().Equals(Plan.Anchor, 0.1)) continue;
+            const TInlineComponentArray<UStaticMeshComponent*> Meshes(*It);
+            if (Meshes.ContainsByPredicate([](const auto* Mesh)
+                { return GetNameSafe(Mesh->GetStaticMesh()) == TEXT("SM_PipelineSupport_01"); })) return *It;
+        }
+        return nullptr;
+    }
+
+    FString Snapshot(UWorld& World, const TArray<FRoofStackPlan>& Plans) const
+    {
+        const int32 Count = bDirect ? 3 : 1;
+        if (Plans.Num() < Count) return {};
+        FString Result = FString::Printf(TEXT("%d\n"), Plans.Num());
+        int32 Links = 0, UpperLinks = 0, Splines = 0, CapMeshes = 0;
+        for (int32 Index = Plans.Num() - Count; Index < Plans.Num(); ++Index)
+        {
+            const auto& Plan = Plans[Index];
+            const auto* View = FindPipeView(World, Plan);
+            if (!View || View->IsHidden()) return {};
+            Result += Plan.Id.ToString() + TEXT("|") + Plan.Anchor.ToString() + TEXT("\n");
+            const auto Shapes = SplineShapes(*View, Plan.Anchor);
+            Splines += Shapes.Num();
+            Result += FString::Join(Shapes, TEXT("\n")) + TEXT("\n");
+            for (const auto& Part : Plan.Parts)
+                for (const auto& Join : Part.PipeJoins)
+                {
+                    const auto* Target = Join.HolePlan.IsValid() ? Plans.FindByPredicate([&Join](const auto& Entry)
+                        { return Entry.Id == Join.HolePlan; }) : &Plan;
+                    if (!Target || !Target->Parts.IsValidIndex(Join.HolePart)
+                        || !Target->Parts[Join.HolePart].SourceClass.Contains(TEXT("FoundationPassthrough_Pipe"))) return {};
+                    const FTransform HolePose = Target->Parts[Join.HolePart].Relative * Target->Anchor;
+                    const TInlineComponentArray<USplineMeshComponent*> Meshes(View);
+                    const bool bAligned = Meshes.ContainsByPredicate([&](const auto* Mesh)
+                    {
+                        const auto AtSide = [&](const FVector& Position)
+                        {
+                            const FVector Local = HolePose.InverseTransformPosition(Mesh->GetComponentTransform().TransformPosition(Position));
+                            return Local.SizeSquared2D() < 1.0 && FMath::Abs(Local.Z) < 100.0 && (Local.Z > 0) == Join.bUpper;
+                        };
+                        return AtSide(Mesh->GetStartPosition()) || AtSide(Mesh->GetEndPosition());
+                    });
+                    if (!bAligned) return {};
+                    Result += FString::Printf(TEXT("%s|%d|%d\n"), *Target->Id.ToString(), Join.HolePart, Join.bUpper);
+                    ++Links;
+                    UpperLinks += Join.bUpper;
+                }
+            const TInlineComponentArray<UStaticMeshComponent*> Meshes(View);
+            for (const auto* Mesh : Meshes)
+            {
+                if (Mesh->ComponentHasTag(TEXT("ShadowArchitect.ProxyMesh"))) return {};
+                if (GetNameSafe(Mesh->GetStaticMesh()) == TEXT("SM_PipelineSupport_01"))
+                {
+                    ++CapMeshes;
+                    Result += GetNameSafe(Mesh->GetStaticMesh()) + TEXT("|") + Mesh->GetComponentTransform().ToString() + TEXT("\n");
+                }
+            }
+        }
+        UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("reload=%d plans=%d splines=%d caps=%d links=%d upper=%d"), bReload, Count, Splines, CapMeshes, Links, UpperLinks);
+        return Splines > 2 && (bWithoutHole ? Links == 0 : Links == 2 && UpperLinks == 1 && CapMeshes == 2) ? Result : FString();
+    }
+
+    bool Save(UWorld& World, const TArray<FRoofStackPlan>& Plans) const
+    {
+        const FString State = Snapshot(World, Plans);
+        if (State.IsEmpty()) return Finish(false, TEXT("expected exact pipe meshes and two linked sides"));
+        if (OutputSlot.IsEmpty()) return Finish(true, TEXT("pipe geometry and joints"));
+        FString Existing;
+        auto* Session = UFGSaveSession::Get(&World);
+        const FString Path = FrameDir / TEXT("pipe-state.txt");
+        if (!Session || !OutputSlot.StartsWith(TEXT("SAQ_PIPES_")) || IFileManager::Get().FileExists(*Path)
+            || UFGSaveSystem::GetAbsolutePathForSaveGame(&World, OutputSlot, Existing)
+            || !FFileHelper::SaveStringToFile(State, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+            return Finish(false, TEXT("new pipe test slot and snapshot required"));
+        Session->SaveGame(OutputSlot, FOnSaveGameComplete::CreateLambda([](bool bOk, const FText& Error, void*)
+        {
+            UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("pass=%d save=%d error=%s"), bOk, bOk, *Error.ToString());
+            FPlatformMisc::RequestExit(false);
+        }), nullptr);
+        return false;
+    }
+
+    void Mouse(APlayerController& Player, int32 PressAge) const
+    {
+        if (Age == PressAge) Fixture.Key(Player, EKeys::LeftMouseButton, IE_Pressed);
+        if (Age == PressAge + 1) Fixture.Key(Player, EKeys::LeftMouseButton, IE_Released);
+    }
+
+    AFGBuildable* GetFixtureFoundation(UWorld& World) const
+    {
+        auto* Lightweights = AFGLightweightBuildableSubsystem::Get(&World);
+        if (!Lightweights) return nullptr;
+        for (const auto& Entry : Lightweights->GetAllLightweightBuildableInstances())
+        {
+            if (!Entry.Key || !Entry.Key->IsChildOf(AFGBuildableFoundation::StaticClass())) continue;
+            const int32 Index = Entry.Value.IndexOfByPredicate([this](const auto& Data)
+                { return Data.IsValid() && Data.Transform.GetLocation().Equals(Fixture.Origin, 1); });
+            if (Index == INDEX_NONE) continue;
+            FLightweightBuildableInstanceRef Ref;
+            Ref.Initialize(Lightweights, Entry.Key, Index);
+            return Ref.SpawnTemporaryBuildable();
+        }
+        return nullptr;
+    }
+
+    static bool WriteNamedBlueprint(AFGBlueprintSubsystem& Library, const FString& Path, const TCHAR* Name,
+        const FTransform& Origin, const TArray<AFGBuildable*>& Buildables)
+    {
+        const FString BlueprintPath = Path / (FString(Name) + TEXT(".sbp"));
+        const FString ConfigPath = Path / (FString(Name) + TEXT(".sbpcfg"));
+        auto& Files = IFileManager::Get();
+        if (Files.FileExists(*BlueprintPath) || Files.FileExists(*ConfigPath)) return false;
+        FBlueprintRecord Record;
+        Record.BlueprintName = Name;
+        Record.FilteredBlueprintName = Name;
+        Library.AssignCategoryAndSubcategoryToBlueprintRecord(Record);
+        const auto Header = Library.WriteBlueprintToArchive(Record, Origin, Buildables, FIntVector(4, 4, 4));
+        return Header.IsValid() && Library.WriteBlueprintToDisk(Record) && Library.WriteBlueprintConfigToDisk(Record)
+            && Files.FileSize(*BlueprintPath) > 0 && Files.FileSize(*ConfigPath) > 0;
+    }
+
+    bool WriteBlueprints(UWorld& World, AFGBlueprintSubsystem& Library, AFGBuildablePipeline& BottomPipe) const
+    {
+        FString Path;
+        if (!FParse::Value(FCommandLine::Get(), TEXT("FGBlueprintDir="), Path) || Path.IsEmpty()
+            || !FPaths::IsSamePath(Path, Library.GetSessionBlueprintPath())) return false;
+        auto* Foundation = GetFixtureFoundation(World);
+        if (!IsValid(Foundation)) return false;
+        const FTransform Anchor(Fixture.Origin - FVector(0, 0, 1000));
+        return WriteNamedBlueprint(Library, Path, BlueprintName, Anchor, { Foundation, Hole.Get(), TopPipe.Get(), &BottomPipe })
+            && WriteNamedBlueprint(Library, Path, ControlBlueprintName, Anchor, { Foundation, TopPipe.Get(), &BottomPipe });
+    }
+
+    bool PrepareTarget(UWorld& World, AFGCharacterPlayer& Character, bool bBelow)
+    {
+        const auto Products = UFGRecipe::GetProducts(JunctionRecipe);
+        if (Products.Num() != 1) return false;
+        const auto Class = UFGBuildingDescriptor::GetBuildableClass(Products[0].ItemClass.Get());
+        const FVector JunctionPosition = Fixture.Origin + FVector(1080, 0, bBelow ? -940 : 260);
+        const auto* Junction = Class ? Fixture.SpawnFixture(World, Class, JunctionRecipe, FTransform(JunctionPosition)) : nullptr;
+        if (!Junction || !Character.TeleportTo(Fixture.Origin + FVector(430, -1030, bBelow ? -660 : 550), FRotator::ZeroRotator))
+            return false;
+        const TInlineComponentArray<UFGPipeConnectionComponentBase*> Ports(Junction);
+        const auto* const* Target = Ports.FindByPredicate([](const auto* Port)
+            { return Port->GetConnectorNormal().X < -0.9 && Port->GetPipeConnectionType() == EPipeConnectionType::PCT_ANY; });
+        if (!Target) return false;
+        TargetAim = (*Target)->GetConnectorLocation() - (*Target)->GetConnectorNormal() * 8;
+        return true;
+    }
+
+    bool TickBlueprint(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character)
+    {
+        const TCHAR* Name = bWithoutHole ? ControlBlueprintName : BlueprintName;
+        const auto Aim = Fixture.Origin + FVector(0, 0, 50);
+        if (Age < 32) Player.SetControlRotation((Aim - Character.GetPawnViewLocation()).Rotation());
+        if (Age == 1) Fixture.Key(Player, EKeys::F8, IE_Pressed);
+        if (Age == 2) Fixture.Key(Player, EKeys::F8, IE_Released);
+        if (Age == 5)
+        {
+            InventoryBefore = InventoryStock(*Character.GetInventory());
+            BuildingsBefore = Fixture.BuildablePositions(World);
+            Character.HotKeyBlueprint(Name);
+        }
+        if (Age == 19)
+        {
+            auto* Gun = Character.GetBuildGun();
+            auto* Preview = Gun ? RoofStackPreview(*Gun) : nullptr;
+            if (!Preview || Preview->IsHidden() || Preview->mBuildableToNewRoot.IsEmpty())
+                return Finish(false, TEXT("expected visible native Blueprint preview"));
+            if (!bWithoutHole)
+            {
+                for (const auto& Pair : Preview->mBuildableToNewRoot)
+                {
+                    if (!Cast<AFGBuildablePassthrough>(Pair.Key.Get())) continue;
+                    const auto* Root = Pair.Value.Get();
+                    TArray<USceneComponent*> Children;
+                    if (Root) Root->GetChildrenComponents(true, Children);
+                    UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("hole_root_registered=%d hole_child_components=%d"),
+                        Root && Root->IsRegistered(), Children.Num());
+                }
+                FScreenshotRequest::RequestScreenshot(FrameDir / TEXT("Blueprint-PipeFloor-NativePreview.png"), true, false);
+            }
+        }
+        Mouse(Player, 20);
+        if (Age < 32) return true;
+        TArray<FRoofStackPlan> Plans;
+        const auto Buildings = Fixture.BuildablePositions(World);
+        if (!ReadRoofStackPlans(World, Plans)
+            || !InventoryBefore.OrderIndependentCompareEqual(InventoryStock(*Character.GetInventory()))
+            || !Buildings.Difference(BuildingsBefore).IsEmpty() || !BuildingsBefore.Difference(Buildings).IsEmpty())
+            return Finish(false, TEXT("Blueprint plan changed the real world or inventory"));
+        if (Plans.Num() != PlansBefore + 1 || Plans.Last().Name != Name)
+            return Finish(false, TEXT("expected one Blueprint plan"));
+        const auto& Plan = Plans.Last();
+        const auto* View = PlanningProjection(World, Plan.Anchor);
+        if (!View || View->IsHidden() || Plan.Parts.Num() != (bWithoutHole ? 3 : 4))
+            return Finish(false, TEXT("expected complete visible Blueprint plan"));
+        if (Age == 32)
+        {
+            for (const auto& Part : Plan.Parts)
+                UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("class=%s bounds=%s"), *Part.SourceClass, *Part.Bounds.ToString());
+            const TInlineComponentArray<UStaticMeshComponent*> Components(View);
+            for (const auto* Mesh : Components)
+                UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("mesh=%s proxy=%d spline=%d pipe_port=%d pos=%s"),
+                    *GetNameSafe(Mesh->GetStaticMesh()), Mesh->ComponentHasTag(TEXT("ShadowArchitect.ProxyMesh")), Mesh->IsA<USplineMeshComponent>(),
+                    Mesh->ComponentHasTag(TEXT("ShadowArchitect.PipePort")), *Mesh->GetComponentLocation().ToString());
+            if (!Character.UnequipBuildGun() || !Character.TeleportTo(Plan.Anchor.GetLocation() + FVector(2400, -1750, 1580), FRotator::ZeroRotator))
+                return Finish(false, TEXT("camera for Blueprint projection"));
+        }
+        Player.SetControlRotation((Plan.Anchor.GetLocation() + FVector(450, 0, 950) - Character.GetPawnViewLocation()).Rotation());
+        const FString Frame = FrameDir / TEXT("Blueprint-Pipe-Ghost.png");
+        if (Age == 38) FScreenshotRequest::RequestScreenshot(Frame, true, false);
+        if (Age < 44) return true;
+        if (IFileManager::Get().FileSize(*Frame) <= 0) return Finish(false, TEXT("Blueprint projection frame"));
+        return Save(World, Plans);
+    }
+
+    bool TickWorld(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character, AFGBlueprintSubsystem& Library)
+    {
+        ++Age;
+        auto& Inventory = *Character.GetInventory();
+        if (Step == EStep::Ready)
+        {
+            if (Age < 35) return true;
+            if (bReload)
+            {
+                TArray<FRoofStackPlan> Plans;
+                FString Expected;
+                const bool bMatches = ReadRoofStackPlans(World, Plans)
+                    && FFileHelper::LoadFileToString(Expected, *(FrameDir / TEXT("pipe-state.txt")))
+                    && !Expected.IsEmpty() && Snapshot(World, Plans) == Expected;
+                return Finish(bMatches, TEXT("reloaded pipe geometry and joints"));
+            }
+            Fixture.Target = TEXT("foundation");
+            HoleRecipe = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Buildable/Factory/FoundationPassthrough/Recipe_FoundationPassthrough_Pipe.Recipe_FoundationPassthrough_Pipe_C"));
+            PipeRecipe = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_Pipeline.Recipe_Pipeline_C"));
+            JunctionRecipe = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_PipelineJunction_Cross.Recipe_PipelineJunction_Cross_C"));
+            if (!HoleRecipe || !PipeRecipe || !JunctionRecipe || !FPlanningModeCheck::MappingIs(Player, EKeys::F8)
+                || !Fixture.Prepare(World, Player, Character, false)) return Finish(false, TEXT("fixture, recipes or F8"));
+            for (const auto Recipe : { HoleRecipe, PipeRecipe, JunctionRecipe })
+            {
+                AFGRecipeManager::Get(&World)->AddAvailableRecipe(Recipe);
+                if (bSeed)
+                    for (const auto& Item : UFGRecipe::GetIngredients(&World, Recipe))
+                        if (Inventory.GetNumItems(Item.ItemClass) < 50) Inventory.AddStack(FInventoryStack(50, Item.ItemClass));
+            }
+            TArray<FRoofStackPlan> Plans;
+            if (!ReadRoofStackPlans(World, Plans) || !IFileManager::Get().MakeDirectory(*FrameDir, true))
+                return Finish(false, TEXT("plans or frames directory"));
+            PlansBefore = Plans.Num();
+            if (!bSeed && !bDirect)
+            {
+                Library.RefreshBlueprintRecipeRequirements();
+                return Next(EStep::Blueprint);
+            }
+            return Next(bDirect ? EStep::PlanFoundation : EStep::BuildHole);
+        }
+        if (Step == EStep::Blueprint) return TickBlueprint(World, Player, Character);
+        if (Step == EStep::PlanFoundation)
+        {
+            const auto Aim = Fixture.Origin + FVector(0, 0, 50);
+            Player.SetControlRotation((Aim - Character.GetPawnViewLocation()).Rotation());
+            if (Age == 1) Fixture.Key(Player, EKeys::F8, IE_Pressed);
+            if (Age == 2) Fixture.Key(Player, EKeys::F8, IE_Released);
+            if (Age == 4) Character.HotKeyRecipe(Fixture.Recipe);
+            if (Age == 15)
+            {
+                auto* Gun = Character.GetBuildGun();
+                auto* Build = Gun ? Cast<UFGBuildGunStateBuild>(Gun->GetCurrentState()) : nullptr;
+                auto* Hologram = Build ? Cast<AFGFoundationHologram>(Build->GetHologram()) : nullptr;
+                if (!Hologram || Hologram->IsHidden() || !Hologram->SetActorLocation(Fixture.Origin + FVector(0, 0, 1400)))
+                    return Finish(false, TEXT("elevated foundation preview"));
+                Build->PrimaryFire_Implementation();
+                Build->PrimaryFireRelease_Implementation();
+            }
+            if (Age < 22) return true;
+            TArray<FRoofStackPlan> Plans;
+            if (!ReadRoofStackPlans(World, Plans) || Plans.Num() != PlansBefore + 1
+                || !Plans.Last().Anchor.GetLocation().Equals(Fixture.Origin + FVector(0, 0, 1400), 0.1))
+                return Finish(false, TEXT("elevated foundation plan"));
+            Fixture.Origin = Plans.Last().Anchor.GetLocation();
+            ++PlansBefore;
+            if (!Character.TeleportTo(Fixture.Origin + FVector(0, -1450, 550), FRotator::ZeroRotator))
+                return Finish(false, TEXT("camera above projected foundation"));
+            return Next(EStep::BuildHole);
+        }
+
+        const bool bPipe = Step == EStep::BuildTop || Step == EStep::BuildBottom;
+        const bool bBelow = Step == EStep::BuildBottom;
+        const bool bCancelFirst = bDirect && Step == EStep::BuildTop;
+        const int32 RetryOffset = bCancelFirst ? 15 : 0;
+        if (Age == 3 && bPipe && !PrepareTarget(World, Character, bBelow))
+            return Finish(false, TEXT("junction and camera setup"));
+        const auto Recipe = bPipe ? PipeRecipe : HoleRecipe;
+        FVector Aim = Fixture.Origin + FVector(0, 0, 50);
+        if (bPipe)
+        {
+            const FVector HoleAim = HoleLocation + FVector(32, 0, (bBelow ? -1 : 1) * 53);
+            Aim = (Age < 23 + RetryOffset) != bBelow ? HoleAim : TargetAim;
+        }
+        Player.SetControlRotation((Aim - Character.GetPawnViewLocation()).Rotation());
+        auto* Gun = Character.GetBuildGun();
+        auto* Build = Gun && Gun->IsEquipped() ? Cast<UFGBuildGunStateBuild>(Gun->GetCurrentState()) : nullptr;
+        auto* Preview = Build ? Build->GetHologram() : nullptr;
+        if (Age == 4 && (!Preview || Preview->GetRecipe() != Recipe)) Character.HotKeyRecipe(Recipe);
+        auto* Pipe = Cast<AFGPipelineHologram>(Preview);
+        if (Age == 14 || (Age == 33 + RetryOffset && bPipe))
+        {
+            if (!Preview || Preview->IsHidden() || Preview->GetRecipe() != Recipe)
+            {
+                UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("gun=%d hologram=%s hidden=%d hit=%s aim=%s"), Gun && Gun->IsEquipped(),
+                    *GetNameSafe(Preview), Preview && Preview->IsHidden(), Gun ? *GetNameSafe(Gun->GetHitResult().GetActor()) : TEXT("none"), *Aim.ToString());
+                return Finish(false, TEXT("expected visible recipe preview"));
+            }
+            TArray<TSubclassOf<UFGConstructDisqualifier>> Reasons;
+            Preview->GetConstructDisqualifiers(Reasons);
+            UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("step=%d age=%d preview=%s can_step=%d spline_step=%d snapped=%d,%d hit=%s"),
+                int32(Step), Age, *GetNameSafe(Preview->GetClass()), Preview->CanTakeNextBuildStep(),
+                Pipe ? static_cast<int32>(Pipe->GetCurrentBuildStep()) : INDEX_NONE,
+                Pipe && Pipe->IsConnectionSnapped(false), Pipe && Pipe->IsConnectionSnapped(true), *GetNameSafe(Gun->GetHitResult().GetActor()));
+            for (const auto& Reason : Reasons) UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("disqualifier=%s"), *GetNameSafe(Reason.Get()));
+            if (bDirect && !bPipe)
+            {
+                const auto* Surface = Cast<AFGBuildableFoundation>(Gun->GetHitResult().GetActor());
+                if (!Surface || Surface->HasActorBegunPlay() || !Surface->HasAnyFlags(RF_Transient))
+                    return Finish(false, TEXT("hole did not aim at the projected foundation"));
+            }
+            if (bDirect && bPipe && ((Age == 14) != bBelow))
+            {
+                const auto* HitHole = Cast<AFGBuildablePassthrough>(Gun->GetHitResult().GetActor());
+                if (!HitHole || HitHole->HasActorBegunPlay() || !HitHole->HasAnyFlags(RF_Transient))
+                    return Finish(false, TEXT("pipe did not aim at the projected hole"));
+            }
+            if (bDirect && Age == 14)
+            {
+                InventoryBefore = InventoryStock(Inventory);
+                BuildingsBefore = Fixture.BuildablePositions(World);
+            }
+        }
+        Mouse(Player, 15);
+        if (bCancelFirst)
+        {
+            if (Age == 20) Fixture.Key(Player, EKeys::RightMouseButton, IE_Pressed);
+            if (Age == 21) Fixture.Key(Player, EKeys::RightMouseButton, IE_Released);
+            if (Age == 26)
+            {
+                TArray<FRoofStackPlan> Plans;
+                if (!Pipe || Pipe->GetCurrentBuildStep() != ESplineHologramBuildStep::SHBS_FindStart
+                    || !ReadRoofStackPlans(World, Plans) || Plans.Num() != PlansBefore + 1
+                    || !InventoryBefore.OrderIndependentCompareEqual(InventoryStock(Inventory)))
+                    return Finish(false, TEXT("right click did not cancel the first pipe point"));
+                UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("cancelled_first_step=1 plan_delta=0"));
+            }
+            Mouse(Player, 15 + RetryOffset);
+        }
+        if (bPipe) Mouse(Player, 34 + RetryOffset);
+        if (Age == 22 + RetryOffset && bPipe && (!Pipe || Pipe->GetCurrentBuildStep() == ESplineHologramBuildStep::SHBS_FindStart))
+            return Finish(false, TEXT("native pipe did not take first point"));
+        if (Age < (bPipe ? 47 + RetryOffset : 22)) return true;
+
+        if (bDirect)
+        {
+            TArray<FRoofStackPlan> Plans;
+            const auto Buildings = Fixture.BuildablePositions(World);
+            const bool bUnchanged = ReadRoofStackPlans(World, Plans) && Plans.Num() == PlansBefore + (bBelow ? 3 : bPipe ? 2 : 1)
+                && Buildings.Difference(BuildingsBefore).IsEmpty() && BuildingsBefore.Difference(Buildings).IsEmpty()
+                && InventoryBefore.OrderIndependentCompareEqual(InventoryStock(Inventory));
+            UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("planned_recipe=%s unchanged_world=%d plans=%d"),
+                *GetNameSafe(Recipe.Get()), bUnchanged, Plans.Num());
+            if (!bUnchanged) return Finish(false, TEXT("expected one plan and unchanged world or inventory"));
+            if (!bPipe)
+            {
+                if (Plans.Last().Parts.Num() != 1 || !Plans.Last().Parts[0].SourceClass.Contains(TEXT("FoundationPassthrough_Pipe")))
+                    return Finish(false, TEXT("wrong planned hole part"));
+                PlannedHole = Plans.Last().Id;
+                HoleLocation = Plans.Last().Anchor.GetLocation();
+                return Next(EStep::BuildTop);
+            }
+            if (Plans.Last().Parts.IsEmpty() || Plans.Last().Parts[0].PipeJoins.Num() != 1
+                || Plans.Last().Parts[0].PipeJoins[0].HolePlan != PlannedHole
+                || Plans.Last().Parts[0].PipeJoins[0].bUpper == bBelow)
+                return Finish(false, TEXT("planned pipe did not retain the expected side of the planned hole"));
+            if (!bBelow) return Next(EStep::BuildBottom);
+            Character.UnequipBuildGun();
+            return Save(World, Plans);
+        }
+        if (Step == EStep::BuildHole)
+        {
+            for (TActorIterator<AFGBuildablePassthrough> It(&World); It; ++It)
+                if (FVector::DistSquared(It->GetActorLocation(), Fixture.Origin) < FMath::Square(250.0)) Hole = *It;
+            if (!Hole.IsValid()) return Finish(false, TEXT("native hole not built"));
+            HoleLocation = Hole->GetActorLocation();
+            UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("native_hole=%s thickness=%.1f pos=%s"), *GetNameSafe(Hole->GetClass()),
+                Hole->GetSnappedBuildingThickness(), *Hole->GetActorLocation().ToString());
+            return Next(EStep::BuildTop);
+        }
+        for (TActorIterator<AFGBuildablePipeline> It(&World); It; ++It)
+        {
+            const auto Holes = It->GetSnappedPassthroughs();
+            if (*It == TopPipe.Get() || !Holes.Contains(Hole.Get())) continue;
+            UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("native_pipe_below=%d length_cm=%.1f attached_to_hole=1"), bBelow, It->GetLength());
+            if (!bBelow)
+            {
+                TopPipe = *It;
+                return Next(EStep::BuildBottom);
+            }
+            const auto* Top = Hole->GetTopSnappedConnection<UFGPipeConnectionComponentBase>();
+            const auto* Bottom = Hole->GetBottomSnappedConnection<UFGPipeConnectionComponentBase>();
+            const bool bLinked = Top && Bottom && Top->GetConnection() == Bottom && Bottom->GetConnection() == Top;
+            UE_LOG(LogSaveCheckPipeFloor, Display, TEXT("top_attachment=%d bottom_attachment=%d reciprocal_pipe_link=%d"),
+                Top != nullptr, Bottom != nullptr, bLinked);
+            return Finish(WriteBlueprints(World, Library, **It), TEXT("native floor passage and Blueprint fixtures"));
+        }
+        return Finish(false, TEXT("native pipe did not retain the floor hole"));
+    }
+
+    bool Tick()
+    {
+        if (GEngine)
+            for (const auto& Context : GEngine->GetWorldContexts())
+            {
+                auto* World = Context.World();
+                if (!World || !World->IsGameWorld() || !World->HasBegunPlay() || !World->GetMapName().Contains(TEXT("Persistent_Level"))) continue;
+                auto* Player = World->GetFirstPlayerController();
+                auto* Character = Player ? Cast<AFGCharacterPlayer>(Player->GetPawn()) : nullptr;
+                auto* Session = UFGSaveSession::Get(World);
+                auto* Library = AFGBlueprintSubsystem::Get(World);
+                if (!Character || !Character->GetInventory() || !Player->PlayerInput || !Session || !Library) continue;
+                if (Step == EStep::Ready && Age == 0) Session->SetAutoSaveEnabled(false);
+                return TickWorld(*World, *Player, *Character, *Library);
+            }
+        return ++Wait < 500 || Finish(false, TEXT("world timeout"));
+    }
+};
+
 struct FPlanningBlueprintCheck
 {
     enum class EStep { Setup, First, Second, Third, Hidden, Native };
@@ -1669,6 +2173,22 @@ FTickerDelegate MakePlanningPipeCheck(FString Frames, bool bSeed)
     const auto Check = MakeShared<FPlanningPipeCheck>();
     Check->Frames = MoveTemp(Frames);
     Check->bSeed = bSeed;
+    return FTickerDelegate::CreateLambda([Check](float) { return Check->Tick(); });
+#else
+    return FTickerDelegate::CreateLambda([](float) { return false; });
+#endif
+}
+
+FTickerDelegate MakePipeFloorCheck(FString Frames, FString OutputSlot, bool bSeed, bool bWithoutHole, bool bDirect, bool bReload)
+{
+#if !WITH_EDITOR
+    const auto Check = MakeShared<FPipeFloorCheck>();
+    Check->FrameDir = MoveTemp(Frames);
+    Check->OutputSlot = MoveTemp(OutputSlot);
+    Check->bSeed = bSeed;
+    Check->bWithoutHole = bWithoutHole;
+    Check->bDirect = bDirect;
+    Check->bReload = bReload;
     return FTickerDelegate::CreateLambda([Check](float) { return Check->Tick(); });
 #else
     return FTickerDelegate::CreateLambda([](float) { return false; });

@@ -11,6 +11,11 @@
 
 class AFGBlueprintHologram;
 class AFGConveyorBeltHologram;
+class AFGBuildablePassthrough;
+class AFGBuildableFoundation;
+class AFGPassthroughHologram;
+class AFGPipelineHologram;
+class AFGSplineHologram;
 class AFGHologram;
 class FShadowAlignmentGuide;
 class FShadowClearInView;
@@ -63,6 +68,16 @@ struct FShadowSplineMesh
 };
 
 USTRUCT()
+struct FShadowPipeJoin
+{
+    GENERATED_BODY()
+    UPROPERTY(SaveGame) FGuid HolePlan;
+    UPROPERTY(SaveGame) int32 HolePart = INDEX_NONE;
+    UPROPERTY(SaveGame) FSoftObjectPath WorldHole;
+    UPROPERTY(SaveGame) bool bUpper = false;
+};
+
+USTRUCT()
 struct FShadowPart
 {
     GENERATED_BODY()
@@ -72,6 +87,8 @@ struct FShadowPart
     UPROPERTY(SaveGame) FVector BoundsSize = FVector::ZeroVector;
     UPROPERTY(SaveGame) TArray<FShadowMesh> Meshes;
     UPROPERTY(SaveGame) TArray<FShadowSplineMesh> SplineMeshes;
+    UPROPERTY(SaveGame) float PipeHoleThickness = 0;
+    UPROPERTY(SaveGame) TArray<FShadowPipeJoin> PipeJoins;
 };
 
 USTRUCT()
@@ -129,6 +146,9 @@ bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FTex
 bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error);
 bool CaptureBelt(AFGConveyorBeltHologram& Preview, FShadowPlacement& Out, FText& Error);
 UFGFactoryConnectionComponent* PlanningBeltPort(const AFGConveyorBeltHologram& Preview, int32 Index);
+bool CapturePipe(AFGPipelineHologram& Preview, FShadowPlacement& Out, FText& Error);
+AFGBuildablePassthrough* PlanningPipeHole(const AFGPipelineHologram& Preview, int32 Index);
+bool IsPipeFloorHolePreview(const AFGHologram& Preview);
 bool CaptureBlueprintGeometry(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts);
 FBox CalculateFootprint(const TArray<FShadowPart>& Parts);
 int32 FindShadowPartOnRay(const FShadowPlacement& Plan, const FVector& Start, const FVector& Delta, double& Limit);
@@ -211,9 +231,19 @@ private:
     UPROPERTY(Config) FInputChord BuildPreviewChord;
     EShadowView ViewMode = EShadowView::Ghost;
     bool bPlanningMode = false;
-    bool bForwardBeltRelease = false;
+    bool bForwardSplineRelease = false;
     TWeakObjectPtr<UFGBuildGunStateBuild> PlanningPress;
-    TWeakObjectPtr<AFGConveyorBeltHologram> PlanningBelt;
+    TWeakObjectPtr<AFGSplineHologram> PlanningSpline;
+    struct FPipeSnapTarget
+    {
+        FGuid Plan;
+        int32 Part = INDEX_NONE;
+        TWeakObjectPtr<AFGBuildablePassthrough> Actor;
+    };
+    TArray<FPipeSnapTarget> PipeSnapTargets;
+    TWeakObjectPtr<AFGPipelineHologram> PipeSnapPreview;
+    TWeakObjectPtr<AFGBuildableFoundation> HoleFoundationTarget;
+    TWeakObjectPtr<AFGPassthroughHologram> HoleSnapPreview;
     bool bUsePlanSupport = false;
     TWeakObjectPtr<AFGBlueprintHologram> SupportGeometryPreview;
     TWeakObjectPtr<UFGBlueprintDescriptor> SupportGeometrySource;
@@ -252,13 +282,21 @@ private:
     bool AddCapturedPlan(FShadowPlacement Plan, FText& Result);
     void Place();
     void PlaceBuilding(AFGHologram& Preview);
-    void PlaceBelt(AFGConveyorBeltHologram& Preview);
+    void PlaceSpline(AFGSplineHologram& Preview);
     void TogglePlanningMode();
     bool IsPlanningBuild(const UFGBuildGunStateBuild& State) const;
     void TogglePlacementSupport();
     static void InstallPlacementSupportHooks();
     static void RemovePlacementSupportHooks();
     void TracePlacementSupport(AFGBlueprintHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
+    void TracePipeHoleSupport(AFGPipelineHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
+    void TraceHoleFoundationSupport(AFGPassthroughHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
+    void ClearPipeSnapTargets();
+    void RefreshPipeSnapTargets();
+    void ClearHoleFoundationTarget();
+    bool ResolvePlannedPipeJoins(FShadowPlacement& Placement) const;
+    void DetachExternalPipeJoins(const FGuid& PlanId);
+    bool IsPipeHoleSideFree(const FGuid& Id, int32 Part, bool bUpper) const;
     void PlaceBlueprintOnRoof(const FGuid& Id);
     void SelectNext();
     void SelectPlanUnderCrosshair();
