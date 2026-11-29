@@ -4,7 +4,7 @@
   "VersionName": "0.3.2",
   "SemVersion": "0.3.2",
   "FriendlyName": "Shadow Architect",
-  "Description": "Persistent visual plans captured from the active blueprint preview.",
+  "Description": "Plan factories with persistent holograms for blueprints, individual buildings, conveyor belts and pipelines.",
   "Category": "Modding",
   "GameVersion": "520140",
   "IsExperimentalVersion": true,

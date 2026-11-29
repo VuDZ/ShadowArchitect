@@ -11,7 +11,7 @@ Shadow Architect is a single-player Satisfactory mod for laying out factories wi
 - **Display modes.** Switch between Ghost, Wireframe, and Footprint. Hide all plans when you want a clear view of the factory.
 - **Alignment.** Snap foundations and pipe floor holes to built or planned foundations. Snap Blueprints to supported planned roofs and slabs, see overlaps while placing, and use guides for roof height and adjacent foundations.
 - **Editing.** Pick plans under the crosshair, highlight the selected plan, move or delete it, and clear visible plans with confirmation. The F6 menu and configurable keybindings give access to these actions.
-- **Build from a plan.** Open the stock Build Gun preview at a saved Blueprint's pose and confirm construction with the game's usual placement and material checks.
+- **Build from a plan.** Reopen a verified Blueprint in the stock Build Gun at its saved pose and confirm construction with the game's usual placement and material checks.
 - **Save persistence and languages.** Saved projections can be viewed after their source Blueprints are renamed or removed. The interface follows the game's language and includes English and Russian.
 
 ## Install and run
@@ -22,6 +22,12 @@ The source targets Windows Steam, Satisfactory build **CL 520140**, and **SML 3.
 
 Press **F8** to toggle planning mode, **F6** to open the menu for the plan under the crosshair, and **Ctrl+Shift+G** to cycle display modes. Change bindings in **Settings → Keybindings → Shadow Architect**.
 
+## What you can build from a plan
+
+Turn off Planning Mode and choose **Open build preview** from the plan menu for a saved **Blueprint**. The Blueprint must still be available in the library and match the captured source. Confirm with the Build Gun to construct the Blueprint, including its transport parts, subject to the game's placement and resource checks.
+
+Plans created directly from building recipes are visual guides. This includes individual foundations, Zoop rows, production machines, conveyor belts, pipes, pipe floor holes and pipe junctions. Build these manually with the corresponding Build Gun recipes. Their planned connections show where to build the network.
+
 Keep a separate save before disabling the mod. Saving with the mod disabled can discard plans from that slot. [Save compatibility checks](docs/save-compatibility.md)
 
 ## Build from source
@@ -30,4 +36,8 @@ Keep a separate save before disabling the mod. Saving with the mod disabled can 
 2. Copy or link `src/ShadowArchitect` into `<Starter>/Mods/GameFeatures/ShadowArchitect/`. Generate project files and build `FactoryGame` for **Development Editor | Win64**. [Localization build](docs/localization.md)
 3. Package **Shadow Architect** for Windows with Alpakit. For a local install, use **Alpakit Dev → Copy to Game Path**. For an archive, use **Alpakit Release** and take the Windows ZIP from `<Starter>/Saved/ArchivedPlugins/ShadowArchitect/`.
 
-[Architecture](docs/architecture.md) · [Testing in the Steam client](docs/background-testing.md) · [Task archive](docs/tasks/archive/README.md)
+## License
+
+Original Shadow Architect code and assets are released under the [MIT license](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md) for the game assets, screenshots and dependencies. Include both files when distributing the Windows package.
+
+[Architecture](docs/architecture.md) · [0.3.2 test plan](docs/test-plan.md) · [Testing in the Steam client](docs/background-testing.md) · [Task archive](docs/tasks/archive/README.md)
