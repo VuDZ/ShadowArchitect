@@ -4,10 +4,12 @@
 #include "Equipment/FGBuildGunBuild.h"
 #include "FGBlueprintSubsystem.h"
 #include "FGCharacterPlayer.h"
+#include "FGConstructDisqualifier.h"
 #include "FGPlayerState.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformFileManager.h"
 #include "Hologram/FGBlueprintHologram.h"
+#include "Hologram/FGConveyorBeltHologram.h"
 #include "Patching/NativeHookManager.h"
 #include "Subsystem/SubsystemActorManager.h"
 #include "TimerManager.h"
@@ -21,6 +23,8 @@ FDelegateHandle ConstructHook;
 FDelegateHandle ConstructedHook;
 FDelegateHandle PlanningPressHook;
 FDelegateHandle PlanningReleaseHook;
+FDelegateHandle PlanningBeltHook;
+FDelegateHandle PlanningCostHook;
 
 AShadowPlanSubsystem* LocalPlans(UWorld* World)
 {
@@ -40,12 +44,30 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
             auto* Plans = LocalPlans(State->GetWorld());
             if (!IsValid(Plans)) return;
             Plans->PlanningPress.Reset();
+            Plans->bForwardBeltRelease = false;
             if (!Plans->IsPlanningBuild(*State)) return;
 
-            Scope.Cancel();
             Plans->PlanningPress = State;
-            if (!CanUsePlanControls(*State->GetWorld()->GetFirstPlayerController()) || Plans->IsPlanMenuOpen() || Plans->ClearInView) return;
+            if (!CanUsePlanControls(*State->GetWorld()->GetFirstPlayerController()) || Plans->IsPlanMenuOpen() || Plans->ClearInView)
+            {
+                Scope.Cancel();
+                return;
+            }
             auto* Preview = State->GetHologram();
+            if (auto* Belt = Cast<AFGConveyorBeltHologram>(Preview))
+            {
+                const int32 End = Belt->GetCurrentBuildStep() == ESplineHologramBuildStep::SHBS_FindStart ? 0 : 1;
+                if (!Belt->IsHidden() && !Belt->IsDisabled() && !Belt->IsUpgrade() && PlanningBeltPort(*Belt, End))
+                {
+                    Plans->PlanningBelt = Belt;
+                    Plans->bForwardBeltRelease = true;
+                    return;
+                }
+                Scope.Cancel();
+                Plans->Notify(NSLOCTEXT("ShadowCapture", "BeltNeedsPorts", "Plan the belt between two existing free input and output ports."));
+                return;
+            }
+            Scope.Cancel();
             if (IsValid(Preview) && Preview == Plans->PlanBuildPreview.Get())
                 Plans->Notify(NSLOCTEXT("ShadowPlanningMode", "BuildPlan", "Turn off planning mode to build a saved plan."));
             else if (IsValid(Preview) && !Preview->IsA<AFGBlueprintHologram>())
@@ -61,8 +83,38 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
             if (!IsValid(Plans)) return;
             // A press owned by planning mode must stay consumed even if the mode was toggled before release.
             const bool bPlanningPress = Plans->PlanningPress.Get() == State;
-            if (bPlanningPress) Plans->PlanningPress.Reset();
-            if (bPlanningPress || Plans->IsPlanningBuild(*State)) Scope.Cancel();
+            const bool bActive = Plans->IsPlanningBuild(*State);
+            const bool bForward = bActive && bPlanningPress && Plans->bForwardBeltRelease
+                && Plans->PlanningBelt.IsValid() && Plans->PlanningBelt.Get() == State->GetHologram();
+            if (bPlanningPress)
+            {
+                Plans->PlanningPress.Reset();
+                Plans->bForwardBeltRelease = false;
+            }
+            if (!bForward && (bPlanningPress || bActive)) Scope.Cancel();
+        });
+    PlanningBeltHook = SUBSCRIBE_UOBJECT_METHOD(AFGConveyorBeltHologram, DoMultiStepPlacement,
+        [](auto& Scope, AFGConveyorBeltHologram* Preview, bool bRelease)
+        {
+            if (!IsInGameThread()) return;
+            auto* Plans = LocalPlans(Preview->GetWorld());
+            if (!IsValid(Plans) || !Plans->IsPlanningMode() || Plans->PlanningBelt.Get() != Preview) return;
+            if (!Scope(Preview, bRelease)) return;
+            Scope.Override(false);
+            Plans->PlaceBelt(*Preview);
+        });
+    PlanningCostHook = SUBSCRIBE_METHOD_AFTER(AFGHologram::ValidatePlacementAndCost,
+        [](AFGHologram* Preview, UFGInventoryComponent*)
+        {
+            if (!IsInGameThread() || !Preview->IsA<AFGConveyorBeltHologram>()) return;
+            auto* Plans = LocalPlans(Preview->GetWorld());
+            if (!IsValid(Plans) || !Plans->IsPlanningMode() || Plans->CurrentPreview() != Preview) return;
+            TArray<TSubclassOf<UFGConstructDisqualifier>> Reasons;
+            Preview->GetConstructDisqualifiers(Reasons);
+            if (Reasons.Remove(UFGCDUnaffordable::StaticClass()) == 0) return;
+            Preview->ResetConstructDisqualifiers();
+            for (const auto& Reason : Reasons) Preview->AddConstructDisqualifier(Reason);
+            if (Preview->CanConstruct()) Preview->SetPlacementMaterialState(EHologramMaterialState::HMS_OK);
         });
     ConstructHook = SUBSCRIBE_METHOD(UFGBuildGunStateBuild::Server_ConstructHologram,
         [](auto& Scope, UFGBuildGunStateBuild* State, FNetConstructionID Id, FConstructHologramMessage Message)
@@ -126,6 +178,8 @@ void AShadowPlanSubsystem::RemovePlanConstructionHooks()
 #if !WITH_EDITOR
     UNSUBSCRIBE_METHOD(AFGPlayerState::Native_OnBlueprintConstructed, ConstructedHook);
     UNSUBSCRIBE_METHOD(UFGBuildGunStateBuild::Server_ConstructHologram, ConstructHook);
+    UNSUBSCRIBE_METHOD(AFGHologram::ValidatePlacementAndCost, PlanningCostHook);
+    UNSUBSCRIBE_UOBJECT_METHOD(AFGConveyorBeltHologram, DoMultiStepPlacement, PlanningBeltHook);
     UNSUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFireRelease_Implementation, PlanningReleaseHook);
     UNSUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFire_Implementation, PlanningPressHook);
 #endif

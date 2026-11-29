@@ -10,6 +10,7 @@
 #include "ShadowPlan.generated.h"
 
 class AFGBlueprintHologram;
+class AFGConveyorBeltHologram;
 class AFGHologram;
 class FShadowAlignmentGuide;
 class FShadowClearInView;
@@ -20,6 +21,7 @@ class FShadowProjectionProfile;
 class IFileHandle;
 class UFGBuildGunStateBuild;
 class UFGBlueprintDescriptor;
+class UFGFactoryConnectionComponent;
 class UMaterialInterface;
 class UStaticMesh;
 class UStaticMeshComponent;
@@ -34,6 +36,33 @@ struct FShadowMesh
 };
 
 USTRUCT()
+struct FShadowSplineEnd
+{
+    GENERATED_BODY()
+    UPROPERTY(SaveGame) FVector Position = FVector::ZeroVector;
+    UPROPERTY(SaveGame) FVector Tangent = FVector::ZeroVector;
+    UPROPERTY(SaveGame) FVector2D Scale = FVector2D::UnitVector;
+    UPROPERTY(SaveGame) FVector2D Offset = FVector2D::ZeroVector;
+    UPROPERTY(SaveGame) float Roll = 0;
+};
+
+USTRUCT()
+struct FShadowSplineMesh
+{
+    GENERATED_BODY()
+    UPROPERTY(SaveGame) TSoftObjectPtr<UStaticMesh> Asset;
+    UPROPERTY(SaveGame) FTransform InPart;
+    UPROPERTY(SaveGame) FShadowSplineEnd Start;
+    UPROPERTY(SaveGame) FShadowSplineEnd End;
+    UPROPERTY(SaveGame) FVector Up = FVector::UpVector;
+    UPROPERTY(SaveGame) float BoundaryMin = 0;
+    UPROPERTY(SaveGame) float BoundaryMax = 0;
+    UPROPERTY(SaveGame) uint8 ForwardAxis = 0;
+    UPROPERTY(SaveGame) bool bSmooth = false;
+    bool IsValid() const;
+};
+
+USTRUCT()
 struct FShadowPart
 {
     GENERATED_BODY()
@@ -42,6 +71,7 @@ struct FShadowPart
     UPROPERTY(SaveGame) FVector BoundsCenter = FVector::ZeroVector;
     UPROPERTY(SaveGame) FVector BoundsSize = FVector::ZeroVector;
     UPROPERTY(SaveGame) TArray<FShadowMesh> Meshes;
+    UPROPERTY(SaveGame) TArray<FShadowSplineMesh> SplineMeshes;
 };
 
 USTRUCT()
@@ -97,6 +127,8 @@ struct FShadowAlignmentSegment
 
 bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FText& Error);
 bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error);
+bool CaptureBelt(AFGConveyorBeltHologram& Preview, FShadowPlacement& Out, FText& Error);
+UFGFactoryConnectionComponent* PlanningBeltPort(const AFGConveyorBeltHologram& Preview, int32 Index);
 bool CaptureBlueprintGeometry(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts);
 FBox CalculateFootprint(const TArray<FShadowPart>& Parts);
 int32 FindShadowPartOnRay(const FShadowPlacement& Plan, const FVector& Start, const FVector& Delta, double& Limit);
@@ -139,7 +171,8 @@ private:
         UMaterialInterface& MeshMaterial, UMaterialInterface& ProxyMaterial, FShadowProjectionProfile* Profile);
     void AddConnectionIndicators(const FShadowPlacement& Plan, FShadowProjectionProfile* Profile);
     void AddMesh(UStaticMesh& Asset, UMaterialInterface& Material, const FTransform& Relative,
-        FShadowProjectionProfile* Profile, FName Tag = NAME_None, const TArray<FTransform>* Instances = nullptr);
+        FShadowProjectionProfile* Profile, FName Tag = NAME_None, const TArray<FTransform>* Instances = nullptr,
+        const FShadowSplineMesh* Spline = nullptr);
 };
 
 UCLASS()
@@ -178,7 +211,9 @@ private:
     UPROPERTY(Config) FInputChord BuildPreviewChord;
     EShadowView ViewMode = EShadowView::Ghost;
     bool bPlanningMode = false;
+    bool bForwardBeltRelease = false;
     TWeakObjectPtr<UFGBuildGunStateBuild> PlanningPress;
+    TWeakObjectPtr<AFGConveyorBeltHologram> PlanningBelt;
     bool bUsePlanSupport = false;
     TWeakObjectPtr<AFGBlueprintHologram> SupportGeometryPreview;
     TWeakObjectPtr<UFGBlueprintDescriptor> SupportGeometrySource;
@@ -217,6 +252,7 @@ private:
     bool AddCapturedPlan(FShadowPlacement Plan, FText& Result);
     void Place();
     void PlaceBuilding(AFGHologram& Preview);
+    void PlaceBelt(AFGConveyorBeltHologram& Preview);
     void TogglePlanningMode();
     bool IsPlanningBuild(const UFGBuildGunStateBuild& State) const;
     void TogglePlacementSupport();

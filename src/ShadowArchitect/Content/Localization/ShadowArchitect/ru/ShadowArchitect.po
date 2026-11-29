@@ -145,6 +145,18 @@ msgctxt "ShadowCapture,BuildingGeometryUnavailable"
 msgid "The building preview has no complete mesh geometry to place as a plan."
 msgstr "У предпросмотра постройки нет полной геометрии для размещения плана."
 
+msgctxt "ShadowCapture,BeltNeedsPorts"
+msgid "Plan the belt between two existing free input and output ports."
+msgstr "Наметьте ленту от свободного выхода до свободного входа на существующих постройках."
+
+msgctxt "ShadowCapture,BeltShapeUnavailable"
+msgid "The conveyor preview has no complete belt shape to place as a plan."
+msgstr "Предпросмотр конвейера пока не содержит полной формы ленты для размещения плана."
+
+msgctxt "ShadowCapture,ConveyorInsertionUnsupported"
+msgid "Use the belt to aim at existing free ports. Planning cannot insert a junction or lift into a belt."
+msgstr "Наводите ленту на свободные порты существующих построек. Врезка соединителя или лифта в ленту в режиме планирования недоступна."
+
 msgctxt "ShadowControls,ReadyWithCommand"
 msgid "Ready. {Count} saved {Count}|plural(zero=plans,one=plan,two=plans,few=plans,many=plans,other=plans). Place with {Command}."
 msgstr "Готово. В мире {Count} {Count}|plural(one=сохранённый план,few=сохранённых плана,many=сохранённых планов,other=сохранённого плана). Для размещения введите {Command}."

@@ -12,8 +12,12 @@
 #include "FGPipeConnectionComponent.h"
 #include "FGRecipe.h"
 #include "Hologram/FGBlueprintHologram.h"
+#include "Hologram/FGConveyorAttachmentHologram.h"
+#include "Hologram/FGConveyorBeltHologram.h"
+#include "Hologram/FGConveyorLiftHologram.h"
 #include "Hologram/FGFoundationHologram.h"
 #include "Materials/MaterialInstance.h"
+#include "UObject/UnrealType.h"
 
 #define LOCTEXT_NAMESPACE "ShadowCapture"
 
@@ -154,6 +158,32 @@ void CapturePipePorts(const AFGBuildable& Source, const FTransform& PartInPlan, 
     }
 }
 
+void CaptureSplineFlow(const USplineComponent& Spline, const FVector& Inlet, const FVector& Outlet,
+    const FTransform& Source, const FTransform& PartInPlan, TArray<FTransform>& Arrows)
+{
+    const float Length = Spline.GetSplineLength();
+    if (!FMath::IsFinite(Length) || Length <= UE_SMALL_NUMBER) return;
+    constexpr auto Space = ESplineCoordinateSpace::World;
+    const FVector Start = Spline.GetLocationAtDistanceAlongSpline(0, Space);
+    const FVector End = Spline.GetLocationAtDistanceAlongSpline(Length, Space);
+    // Spline points can run in either order. The live connectors identify the flow.
+    const bool bAlongSpline = FVector::DistSquared(Start, Inlet) + FVector::DistSquared(End, Outlet)
+        <= FVector::DistSquared(Start, Outlet) + FVector::DistSquared(End, Inlet);
+    const int32 Count = FMath::CeilToInt(FMath::Clamp(Length / 400.0f, 1.0f, 12.0f));
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        const float Distance = Length * (Index + 0.5f) / Count;
+        const FVector Direction = Spline.GetDirectionAtDistanceAlongSpline(Distance, Space) * (bAlongSpline ? 1 : -1);
+        if (Direction.IsNearlyZero() || Direction.ContainsNaN()) continue;
+        const FVector Up = Spline.GetUpVectorAtDistanceAlongSpline(Distance, Space);
+        const FVector Location = Spline.GetLocationAtDistanceAlongSpline(Distance, Space) + Up * 50.0;
+        if (Location.ContainsNaN()) continue;
+        const FTransform Arrow(FRotationMatrix::MakeFromXZ(Direction, Up).ToQuat(), Location);
+        const FTransform InPlan = Arrow.GetRelativeTransform(Source) * PartInPlan;
+        if (InPlan.IsValid()) Arrows.Add(InPlan);
+    }
+}
+
 void CaptureConveyorFlow(const AFGBuildableConveyorBelt& Belt, const FTransform& PartInPlan, TArray<FTransform>& Arrows)
 {
     const auto* Spline = Belt.GetSplineComponent();
@@ -164,31 +194,8 @@ void CaptureConveyorFlow(const AFGBuildableConveyorBelt& Belt, const FTransform&
     const auto* Output = Input == First ? Second : First;
     if (Input->GetDirection() != EFactoryConnectionDirection::FCD_INPUT
         || Output->GetDirection() != EFactoryConnectionDirection::FCD_OUTPUT) return;
-
-    const float Length = Spline->GetSplineLength();
-    if (!FMath::IsFinite(Length) || Length <= UE_SMALL_NUMBER) return;
-    constexpr auto Space = ESplineCoordinateSpace::World;
-    const FVector Start = Spline->GetLocationAtDistanceAlongSpline(0, Space);
-    const FVector End = Spline->GetLocationAtDistanceAlongSpline(Length, Space);
-    const FVector Inlet = Input->GetComponentLocation();
-    const FVector Outlet = Output->GetComponentLocation();
-    // Spline points can run in either order. The live connectors identify the flow.
-    const bool bAlongSpline = FVector::DistSquared(Start, Inlet) + FVector::DistSquared(End, Outlet)
-        <= FVector::DistSquared(Start, Outlet) + FVector::DistSquared(End, Inlet);
-    const int32 Count = FMath::CeilToInt(FMath::Clamp(Length / 400.0f, 1.0f, 12.0f));
-    const FTransform Source = Belt.GetActorTransform();
-    for (int32 Index = 0; Index < Count; ++Index)
-    {
-        const float Distance = Length * (Index + 0.5f) / Count;
-        const FVector Direction = Spline->GetDirectionAtDistanceAlongSpline(Distance, Space) * (bAlongSpline ? 1 : -1);
-        if (Direction.IsNearlyZero() || Direction.ContainsNaN()) continue;
-        const FVector Up = Spline->GetUpVectorAtDistanceAlongSpline(Distance, Space);
-        const FVector Location = Spline->GetLocationAtDistanceAlongSpline(Distance, Space) + Up * 50.0;
-        if (Location.ContainsNaN()) continue;
-        const FTransform Arrow(FRotationMatrix::MakeFromXZ(Direction, Up).ToQuat(), Location);
-        const FTransform InPlan = Arrow.GetRelativeTransform(Source) * PartInPlan;
-        if (InPlan.IsValid()) Arrows.Add(InPlan);
-    }
+    CaptureSplineFlow(*Spline, Input->GetComponentLocation(), Output->GetComponentLocation(),
+        Belt.GetActorTransform(), PartInPlan, Arrows);
 }
 
 bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts,
@@ -272,6 +279,11 @@ bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FTex
 
 bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
 {
+    if (Preview.IsA<AFGConveyorAttachmentHologram>() || Preview.IsA<AFGConveyorLiftHologram>())
+    {
+        Error = LOCTEXT("ConveyorInsertionUnsupported", "Use the belt to aim at existing free ports. Planning cannot insert a junction or lift into a belt.");
+        return false;
+    }
     const auto* Buildable = Cast<AFGBuildableHologram>(&Preview);
     const auto BuildClass = Preview.GetBuildClass();
     const auto Recipe = Preview.GetRecipe();
@@ -301,6 +313,82 @@ bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
     }
 
     Part.SourceClass = BuildClass->GetPathName();
+    Out.BlueprintId = UFGRecipe::GetRecipeName(Recipe).ToString();
+    Out.BuildingRecipe = FSoftClassPath(Recipe.Get());
+    Out.Transform = Anchor;
+    Out.Id = FGuid::NewGuid();
+    Out.Parts.Add(MoveTemp(Part));
+    return true;
+}
+
+bool FShadowSplineMesh::IsValid() const
+{
+    const auto ValidEnd = [](const FShadowSplineEnd& Point)
+    {
+        return !Point.Position.ContainsNaN() && !Point.Tangent.ContainsNaN() && !Point.Scale.ContainsNaN()
+            && !Point.Offset.ContainsNaN() && FMath::IsFinite(Point.Roll);
+    };
+    return InPart.IsValid() && !Up.ContainsNaN() && !Up.IsNearlyZero() && ForwardAxis < 3
+        && FMath::IsFinite(BoundaryMin) && FMath::IsFinite(BoundaryMax) && ValidEnd(Start) && ValidEnd(End);
+}
+
+UFGFactoryConnectionComponent* PlanningBeltPort(const AFGConveyorBeltHologram& Preview, int32 Index)
+{
+    const auto* Snaps = FindFProperty<FObjectPropertyBase>(AFGConveyorBeltHologram::StaticClass(), TEXT("mSnappedConnectionComponents"));
+    if (!Snaps || Index < 0 || Index >= Snaps->ArrayDim) return nullptr;
+    auto* Port = Cast<UFGFactoryConnectionComponent>(Snaps->GetObjectPropertyValue_InContainer(&Preview, Index));
+    if (!IsValid(Port) || Port->IsConnected() || !IsValid(Cast<AFGBuildable>(Port->GetOwner()))) return nullptr;
+    return Port->GetDirection() == EFactoryConnectionDirection::FCD_INPUT
+        || Port->GetDirection() == EFactoryConnectionDirection::FCD_OUTPUT ? Port : nullptr;
+}
+
+bool CaptureBelt(AFGConveyorBeltHologram& Preview, FShadowPlacement& Out, FText& Error)
+{
+    const auto* First = PlanningBeltPort(Preview, 0);
+    const auto* Second = PlanningBeltPort(Preview, 1);
+    if (!First || !Second || First->GetDirection() == Second->GetDirection() || Preview.IsUpgrade())
+    {
+        Error = LOCTEXT("BeltNeedsPorts", "Plan the belt between two existing free input and output ports.");
+        return false;
+    }
+    Error = LOCTEXT("BeltShapeUnavailable", "The conveyor preview has no complete belt shape to place as a plan.");
+    const auto Recipe = Preview.GetRecipe();
+    const auto BuildClass = Preview.GetBuildClass();
+    const FTransform Anchor = Preview.GetActorTransform();
+    const auto* Spline = Preview.FindComponentByClass<USplineComponent>();
+    if (!Recipe || !BuildClass || !IsValid(Spline) || !Anchor.IsValid()) return false;
+
+    FShadowPart Part;
+    FBox Bounds(ForceInit);
+    const TInlineComponentArray<USplineMeshComponent*> Meshes(&Preview);
+    for (const auto* Mesh : Meshes)
+    {
+        if (!IsValid(Mesh) || !Mesh->IsRegistered() || !Mesh->IsVisible()) continue;
+        const UStaticMesh* Asset = Mesh->GetStaticMesh();
+        if (!IsValid(Asset) || !Asset->IsAsset()) return false;
+        auto& Segment = Part.SplineMeshes.AddDefaulted_GetRef();
+        Segment.Asset = Mesh->GetStaticMesh();
+        Segment.InPart = Mesh->GetComponentTransform().GetRelativeTransform(Anchor);
+        Segment.Start = { Mesh->GetStartPosition(), Mesh->GetStartTangent(), Mesh->GetStartScale(), Mesh->GetStartOffset(), Mesh->GetStartRoll() };
+        Segment.End = { Mesh->GetEndPosition(), Mesh->GetEndTangent(), Mesh->GetEndScale(), Mesh->GetEndOffset(), Mesh->GetEndRoll() };
+        Segment.Up = Mesh->GetSplineUpDir();
+        Segment.BoundaryMin = Mesh->SplineBoundaryMin;
+        Segment.BoundaryMax = Mesh->SplineBoundaryMax;
+        Segment.ForwardAxis = Mesh->GetForwardAxis();
+        Segment.bSmooth = Mesh->bSmoothInterpRollScale;
+        if (!Segment.IsValid()) return false;
+        Bounds += Mesh->CalcBounds(Segment.InPart).GetBox();
+    }
+    if (!Measurable(Bounds) || Part.SplineMeshes.IsEmpty()) return false;
+    const auto* Outlet = First->GetDirection() == EFactoryConnectionDirection::FCD_OUTPUT ? First : Second;
+    const auto* Inlet = Outlet == First ? Second : First;
+    CaptureSplineFlow(*Spline, Outlet->GetConnectorLocation(), Inlet->GetConnectorLocation(), Anchor,
+        FTransform::Identity, Out.ConveyorFlowArrows);
+    if (Out.ConveyorFlowArrows.IsEmpty()) return false;
+
+    Part.SourceClass = BuildClass->GetPathName();
+    Part.BoundsCenter = Bounds.GetCenter();
+    Part.BoundsSize = Bounds.GetSize();
     Out.BlueprintId = UFGRecipe::GetRecipeName(Recipe).ToString();
     Out.BuildingRecipe = FSoftClassPath(Recipe.Get());
     Out.Transform = Anchor;

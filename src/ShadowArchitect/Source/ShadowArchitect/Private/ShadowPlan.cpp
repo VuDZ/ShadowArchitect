@@ -13,6 +13,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Hologram/FGBlueprintHologram.h"
+#include "Hologram/FGConveyorBeltHologram.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
@@ -182,6 +183,25 @@ void AShadowPlanSubsystem::PlaceBuilding(AFGHologram& Preview)
     Notify(Result);
 }
 
+void AShadowPlanSubsystem::PlaceBelt(AFGConveyorBeltHologram& Preview)
+{
+    bForwardBeltRelease = false;
+    FText Result;
+    FShadowPlacement Plan;
+    if (CaptureBelt(Preview, Plan, Result)) AddCapturedPlan(MoveTemp(Plan), Result);
+    Notify(Result);
+
+    // Finish the native step notification before resetting its live preview for the next belt.
+    GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this,
+        [this, Belt = TWeakObjectPtr<AFGConveyorBeltHologram>(&Preview)]
+        {
+            auto* Current = Belt.Get();
+            if (!Current || PlanningBelt.Get() != Current) return;
+            Current->ResetBuildSteps();
+            PlanningBelt.Reset();
+        }));
+}
+
 void AShadowPlanSubsystem::TogglePlanningMode()
 {
     if (GetNetMode() != NM_Standalone)
@@ -190,6 +210,12 @@ void AShadowPlanSubsystem::TogglePlanningMode()
         return;
     }
     bPlanningMode = !bPlanningMode;
+    if (!bPlanningMode)
+    {
+        if (auto* Belt = PlanningBelt.Get()) Belt->ResetBuildSteps();
+        PlanningBelt.Reset();
+        bForwardBeltRelease = false;
+    }
     UE_LOG(LogShadowArchitect, Display, TEXT("Planning mode enabled=%d"), bPlanningMode);
 }
 

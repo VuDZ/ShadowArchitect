@@ -1,4 +1,5 @@
 #include "ShadowPlan.h"
+#include "Components/SplineMeshComponent.h"
 #include "ShadowProjectionProfile.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
@@ -126,11 +127,13 @@ void AShadowProjection::Tick(float DeltaSeconds)
 }
 
 void AShadowProjection::AddMesh(UStaticMesh& Asset, UMaterialInterface& Material, const FTransform& Relative,
-    FShadowProjectionProfile* Profile, FName Tag, const TArray<FTransform>* Instances)
+    FShadowProjectionProfile* Profile, FName Tag, const TArray<FTransform>* Instances, const FShadowSplineMesh* Spline)
 {
     const uint64 Start = Profile ? FPlatformTime::Cycles64() : 0;
     auto* Group = Instances ? NewObject<UInstancedStaticMeshComponent>(this, NAME_None, RF_Transient) : nullptr;
-    UStaticMeshComponent* Mesh = Group ? Group : NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
+    auto* SplineMesh = Spline ? NewObject<USplineMeshComponent>(this, NAME_None, RF_Transient) : nullptr;
+    UStaticMeshComponent* Mesh = SplineMesh ? static_cast<UStaticMeshComponent*>(SplineMesh)
+        : Group ? Group : NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
     if (!Tag.IsNone()) Mesh->ComponentTags.Add(Tag);
     if (Tag == ShadowConveyorFlowTag || Tag == ShadowConveyorPortTag || Tag == ShadowPipePortTag)
         Mesh->SetTranslucentSortPriority(1);
@@ -144,6 +147,21 @@ void AShadowProjection::AddMesh(UStaticMesh& Asset, UMaterialInterface& Material
         Mesh->bDisallowNanite = BaseMaterial->Wireframe;
     Mesh->SetStaticMesh(&Asset);
     Mesh->SetRelativeTransform(Relative);
+    if (SplineMesh)
+    {
+        SplineMesh->SetStartAndEnd(Spline->Start.Position, Spline->Start.Tangent, Spline->End.Position, Spline->End.Tangent, false);
+        SplineMesh->SetStartScale(Spline->Start.Scale, false);
+        SplineMesh->SetEndScale(Spline->End.Scale, false);
+        SplineMesh->SetStartRoll(Spline->Start.Roll, false);
+        SplineMesh->SetEndRoll(Spline->End.Roll, false);
+        SplineMesh->SetStartOffset(Spline->Start.Offset, false);
+        SplineMesh->SetEndOffset(Spline->End.Offset, false);
+        SplineMesh->SetForwardAxis(static_cast<ESplineMeshAxis::Type>(Spline->ForwardAxis), false);
+        SplineMesh->SetSplineUpDir(Spline->Up, false);
+        SplineMesh->SplineBoundaryMin = Spline->BoundaryMin;
+        SplineMesh->SplineBoundaryMax = Spline->BoundaryMax;
+        SplineMesh->bSmoothInterpRollScale = Spline->bSmooth;
+    }
     for (int32 Slot = 0; Slot < FMath::Max(1, Mesh->GetNumMaterials()); ++Slot)
         Mesh->SetMaterial(Slot, &Material);
     if (Group) Group->AddInstances(*Instances, false, false, false);
@@ -222,6 +240,7 @@ bool AShadowProjection::PrepareWireframe(UMaterialInterface* Wireframe, UMateria
         const bool bProxy = Mesh->ComponentHasTag(ShadowProxyMeshTag);
         if (Mesh->IsA<UInstancedStaticMeshComponent>()
             && !Wireframe->CheckMaterialUsage_Concurrent(MATUSAGE_InstancedStaticMeshes)) return false;
+        if (Mesh->IsA<USplineMeshComponent>() && !Wireframe->CheckMaterialUsage_Concurrent(MATUSAGE_SplineMesh)) return false;
         Changes.Add({ Mesh, bProxy ? BoxEdges : Wireframe, FMath::Max(1, Mesh->GetNumMaterials()),
             bProxy ? bool(BoxBase->Wireframe) : bool(WireframeBase->Wireframe) });
     }
@@ -239,6 +258,13 @@ bool AShadowProjection::BuildParts(const FShadowPlacement& Plan, UStaticMesh& Cu
     TMap<UStaticMesh*, TArray<FTransform>> MeshGroups;
     for (const FShadowPart& Part : Plan.Parts)
     {
+        for (const FShadowSplineMesh& Spline : Part.SplineMeshes)
+        {
+            UStaticMesh* Asset = Profile ? Profile->ResolveMesh(Spline.Asset) : Spline.Asset.LoadSynchronous();
+            if (!IsValid(Asset) || !Spline.IsValid() || !MeshMaterial.CheckMaterialUsage_Concurrent(MATUSAGE_SplineMesh)) return false;
+            AddMesh(*Asset, MeshMaterial, Spline.InPart * Part.InPlan, Profile, NAME_None, nullptr, &Spline);
+        }
+        if (!Part.SplineMeshes.IsEmpty() && Part.Meshes.IsEmpty()) continue;
         // Resolve the complete building before adding any components. A removed mod mesh
         // should produce one measured proxy, without overlapping scraps of the building.
         TArray<UStaticMesh*> Assets;

@@ -18,6 +18,7 @@ FTickerDelegate MakeViewCheck(FString OutputDir, bool bCustomKeys);
 FTickerDelegate MakeBuildCheck(FString Mode);
 FTickerDelegate MakePlanningBlueprintCheck();
 FTickerDelegate MakeBuildingPlanCheck(FString Snapshot, FString OutputSlot, bool bReload);
+FTickerDelegate MakeBeltPlanCheck(FString Snapshot, FString OutputSlot, bool bReload, bool bStraight);
 FTickerDelegate MakeBuildInterceptionCheck(FString Target, bool bIntercept);
 FTickerDelegate MakePlanningModeCheck(FString Frames, bool bRestart);
 FTickerDelegate MakePlanningPipeCheck(FString Frames, bool bSeed);
@@ -237,6 +238,16 @@ public:
             return;
         }
         FString MenuFrames;
+        FString BeltSnapshot;
+        if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckBeltPlan="), BeltSnapshot))
+        {
+            FString OutputSlot;
+            FParse::Value(FCommandLine::Get(), TEXT("SaveCheckWrite="), OutputSlot);
+            const bool bReload = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckBeltPlanReload"));
+            const bool bStraight = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckBeltPlanStraight"));
+            Handle = FTSTicker::GetCoreTicker().AddTicker(MakeBeltPlanCheck(MoveTemp(BeltSnapshot), MoveTemp(OutputSlot), bReload, bStraight), 0.12f);
+            return;
+        }
         FString BuildingSnapshot;
         if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckBuildingPlan="), BuildingSnapshot))
         {
