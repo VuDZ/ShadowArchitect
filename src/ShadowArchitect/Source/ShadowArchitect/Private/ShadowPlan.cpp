@@ -197,8 +197,8 @@ bool AShadowPlanSubsystem::AddCapturedPlan(FShadowPlacement Plan, FText& Result)
         { TEXT("Count"), Plan.Parts.Num() }
     };
     Result = FText::Format(bVisible
-        ? LOCTEXT("Placed", "Placed {Blueprint} [{Id}], {Count} {Count}|plural(one=object,other=objects).")
-        : LOCTEXT("PlacedHidden", "Placed {Blueprint} [{Id}], {Count} {Count}|plural(one=object,other=objects). Plans are hidden."),
+        ? LOCTEXT("Placed", "Placed {Blueprint} [{Id}], {Count} {Count}|plural(zero=objects,one=object,two=objects,few=objects,many=objects,other=objects).")
+        : LOCTEXT("PlacedHidden", "Placed {Blueprint} [{Id}], {Count} {Count}|plural(zero=objects,one=object,two=objects,few=objects,many=objects,other=objects). Plans are hidden."),
         Arguments);
     Plans.Add(MoveTemp(Plan));
     return true;

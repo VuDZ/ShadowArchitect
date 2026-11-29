@@ -5,6 +5,446 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
+msgctxt "ShadowAlignmentGuide,AimRoof"
+msgid "Roof height guide · Aim at the top of a flat metal roof or concrete slab"
+msgstr "Высота крыши · Наведитесь на верх плоской металлической крыши или бетонной плиты"
+
+msgctxt "ShadowAlignmentGuide,FoundationGuide"
+msgid "Foundation grid guide · Amber line marks the seam · Build Gun validates placement"
+msgstr "Сетка фундамента · Янтарная линия отмечает стык · Место проверяет строительный пистолет"
+
+msgctxt "ShadowAlignmentGuide,GuideOff"
+msgid "Alignment guide off."
+msgstr "Ориентир выключен."
+
+msgctxt "ShadowAlignmentGuide,PartView"
+msgid "Alignment guide · Switch to Ghost or Wireframe to aim at a part"
+msgstr "Ориентир · Чтобы навестись на деталь, включите «Голограмма» или «Контуры»"
+
+msgctxt "ShadowAlignmentGuide,PickFoundation"
+msgid "Foundation grid guide · Aim at the edge of a matching FICSIT Foundation 1 m"
+msgstr "Сетка фундамента · Наведитесь на край такого же фундамента FICSIT 1 м"
+
+msgctxt "ShadowAlignmentGuide,PickRecipe"
+msgid "Alignment guide · Select a machine or FICSIT Foundation 1 m"
+msgstr "Ориентир · Выберите станок или фундамент FICSIT 1 м"
+
+msgctxt "ShadowAlignmentGuide,RoofGuide"
+msgid "Roof height guide · Build Gun validates placement"
+msgstr "Высота крыши · Место проверяет строительный пистолет"
+
+msgctxt "ShadowAlignmentGuide,UnsupportedRoof"
+msgid "Roof height guide · This roof is unsupported. Use a flat metal roof."
+msgstr "Высота крыши · Эта крыша не поддерживается. Используйте плоскую металлическую крышу."
+
+msgctxt "ShadowArchitect,SelectedPlanMarker"
+msgid "SELECTED"
+msgstr "ВЫБРАН"
+
+msgctxt "ShadowBlueprintSource,CannotReadSource"
+msgid "Could not read Blueprint {Blueprint} to verify the source."
+msgstr "Не удалось прочитать чертёж «{Blueprint}» для проверки источника."
+
+msgctxt "ShadowBlueprintSource,DuplicateDescriptors"
+msgid "The Blueprint source is ambiguous. Several game descriptors have the same name."
+msgstr "Не удалось определить источник чертежа. В игре несколько записей с таким именем."
+
+msgctxt "ShadowBlueprintSource,DuplicateFiles"
+msgid "The Blueprint source is ambiguous. Multiple library files have the same contents."
+msgstr "Не удалось определить источник чертежа. В библиотеке несколько файлов с одинаковым содержимым."
+
+msgctxt "ShadowBlueprintSource,LibraryUnavailable"
+msgid "The Blueprint library is unavailable."
+msgstr "Библиотека чертежей недоступна."
+
+msgctxt "ShadowBlueprintSource,NoProof"
+msgid "This plan has no verifiable Blueprint source. Place a new plan from the Blueprint."
+msgstr "У плана нет подтверждённого источника. Разместите новый план из чертежа."
+
+msgctxt "ShadowBlueprintSource,SourceChanged"
+msgid "The Blueprint source has changed."
+msgstr "Исходный чертёж изменился."
+
+msgctxt "ShadowBlueprintSource,SourceMissing"
+msgid "The Blueprint source is missing."
+msgstr "Исходный чертёж отсутствует."
+
+msgctxt "ShadowBlueprintSource,VerifiedSourceUnavailable"
+msgid "The verified Blueprint source is unavailable in the game library. Try again."
+msgstr "Проверенный исходный чертёж недоступен в библиотеке игры. Попробуйте ещё раз."
+
+msgctxt "ShadowBuildConfirm,Built"
+msgid "Built {Blueprint} for plan [{Id}] (game count: {Count})."
+msgstr "Построен чертёж «{Blueprint}» по плану [{Id}] (число объектов по данным игры: {Count})."
+
+msgctxt "ShadowBuildConfirm,OutOfRange"
+msgid "Move within Build Gun range and open the plan preview again."
+msgstr "Подойдите ближе и снова откройте предпросмотр плана."
+
+msgctxt "ShadowBuildConfirm,PositionChanged"
+msgid "The plan or preview position changed. Open its preview again."
+msgstr "План или положение голограммы изменились. Откройте предпросмотр ещё раз."
+
+msgctxt "ShadowBuildConfirm,SourceChanged"
+msgid "The Blueprint source changed while the preview was open. Open the plan preview again."
+msgstr "Исходный чертёж изменился после открытия предпросмотра. Откройте предпросмотр снова."
+
+msgctxt "ShadowBuildConfirm,SourceUnavailable"
+msgid "The Blueprint library or preview source is unavailable."
+msgstr "Библиотека чертежей или источник предпросмотра недоступны."
+
+msgctxt "ShadowBuildPreview,BuildGunUnavailable"
+msgid "The local player cannot use the Build Gun here."
+msgstr "Здесь нельзя использовать строительный пистолет."
+
+msgctxt "ShadowBuildPreview,CannotClosePreview"
+msgid "Could not close the current Blueprint preview."
+msgstr "Не удалось закрыть текущий предпросмотр чертежа."
+
+msgctxt "ShadowBuildPreview,CannotLockPreview"
+msgid "Could not lock the Blueprint preview at the selected plan."
+msgstr "Не удалось зафиксировать голограмму на выбранном плане."
+
+msgctxt "ShadowBuildPreview,CannotOpenPreview"
+msgid "Could not open the verified Blueprint preview."
+msgstr "Не удалось открыть предпросмотр проверенного чертежа."
+
+msgctxt "ShadowBuildPreview,PlanOutOfRange"
+msgid "Move within Build Gun range of the selected plan."
+msgstr "Подойдите ближе к выбранному плану."
+
+msgctxt "ShadowBuildPreview,PreviewOpened"
+msgid "Opened Blueprint preview [{Id}]."
+msgstr "Открыт предпросмотр чертежа для плана [{Id}]."
+
+msgctxt "ShadowCapture,IncompletePreview"
+msgid "Incomplete preview, no plan placed. Object: {Object}"
+msgstr "Голограмма неполная, план не размещён. Объект: {Object}"
+
+msgctxt "ShadowCapture,NoVisualRoot"
+msgid "Preview has no visual root for {Object}."
+msgstr "У объекта {Object} нет корневого компонента для отображения."
+
+msgctxt "ShadowCapture,PreviewNotReady"
+msgid "Blueprint preview has no object roots yet. Try again after it appears."
+msgstr "Объекты голограммы ещё не готовы. Дождитесь её появления и попробуйте ещё раз."
+
+msgctxt "ShadowControls,ReadyWithCommand"
+msgid "Ready. {Count} saved {Count}|plural(zero=plans,one=plan,two=plans,few=plans,many=plans,other=plans). Place with {Command}."
+msgstr "Готово. В мире {Count} {Count}|plural(one=сохранённый план,few=сохранённых плана,many=сохранённых планов,other=сохранённого плана). Для размещения введите {Command}."
+
+msgctxt "ShadowControls,ReadyWithKey"
+msgid "Ready. {Count} saved {Count}|plural(zero=plans,one=plan,two=plans,few=plans,many=plans,other=plans). Place with {Key} or {Command}."
+msgstr "Готово. В мире {Count} {Count}|plural(one=сохранённый план,few=сохранённых плана,many=сохранённых планов,other=сохранённого плана). Для размещения нажмите {Key} или введите {Command}."
+
+msgctxt "ShadowInput,ClearInView"
+msgid "Clear plans in view"
+msgstr "Очистить планы в кадре"
+
+msgctxt "ShadowInput,Delete"
+msgid "Delete selected plan"
+msgstr "Удалить выбранный план"
+
+msgctxt "ShadowInput,Move"
+msgid "Move selected plan"
+msgstr "Переместить выбранный план"
+
+msgctxt "ShadowInput,OpenPlanMenu"
+msgid "Open plan menu"
+msgstr "Открыть меню плана"
+
+msgctxt "ShadowInput,Place"
+msgid "Place plan"
+msgstr "Разместить план"
+
+msgctxt "ShadowInput,PlacementSupport"
+msgid "Use holograms for placement"
+msgstr "Опора на голограммы"
+
+msgctxt "ShadowInput,Select"
+msgid "Select next plan"
+msgstr "Выбрать следующий план"
+
+msgctxt "ShadowInput,SelectUnderCrosshair"
+msgid "Select plan under crosshair"
+msgstr "Выбрать план под прицелом"
+
+msgctxt "ShadowInput,View"
+msgid "Cycle plan display mode"
+msgstr "Переключить вид планов"
+
+msgctxt "ShadowInput,Visibility"
+msgid "Toggle plan visibility"
+msgstr "Показать или скрыть планы"
+
+msgctxt "ShadowPlacementFeedback,Clear"
+msgid "Clear"
+msgstr "Свободно"
+
+msgctxt "ShadowPlacementFeedback,Conflict"
+msgid "Plan overlap · {Plan}"
+msgstr "Пересечение планов · {Plan}"
+
+msgctxt "ShadowPlacementFeedback,PossibleConflict"
+msgid "Possible overlap · {Plan}"
+msgstr "Возможное пересечение · {Plan}"
+
+msgctxt "ShadowPlacementSupport,WorldAndPlans"
+msgid "Placement support: World and plans."
+msgstr "Опора: мир и планы."
+
+msgctxt "ShadowPlacementSupport,WorldOnly"
+msgid "Placement support: World only."
+msgstr "Опора: только мир."
+
+msgctxt "ShadowPlan,FootprintView"
+msgid "Footprint"
+msgstr "Габариты"
+
+msgctxt "ShadowPlan,GhostView"
+msgid "Ghost"
+msgstr "Голограмма"
+
+msgctxt "ShadowPlan,LocalHostRequired"
+msgid "Shadow Architect placement requires the local host player."
+msgstr "Размещать планы Shadow Architect может только локальный игрок, создавший сеанс."
+
+msgctxt "ShadowPlan,MoveFailed"
+msgid "Cannot move plan."
+msgstr "Не удалось переместить план."
+
+msgctxt "ShadowPlan,Moved"
+msgid "Moved {Blueprint} [{Id}] to {Position} cm"
+msgstr "План «{Blueprint}» [{Id}] перемещён. Положение: {Position} см"
+
+msgctxt "ShadowPlan,NoPlanUnderCrosshair"
+msgid "No visible plan under the crosshair."
+msgstr "Под прицелом нет видимого плана."
+
+msgctxt "ShadowPlan,NoPlans"
+msgid "No plans in this world."
+msgstr "В этом мире нет планов."
+
+msgctxt "ShadowPlan,NoRenderablePlan"
+msgid "No renderable plan to select."
+msgstr "Нет отображаемого плана, который можно выбрать."
+
+msgctxt "ShadowPlan,NotReady"
+msgid "Shadow Architect is not ready in this world."
+msgstr "Shadow Architect ещё не готов к работе в этом мире."
+
+msgctxt "ShadowPlan,Placed"
+msgid "Placed {Blueprint} [{Id}], {Count} {Count}|plural(zero=objects,one=object,two=objects,few=objects,many=objects,other=objects)."
+msgstr "Размещён план «{Blueprint}» [{Id}], {Count} {Count}|plural(one=объект,few=объекта,many=объектов,other=объекта)."
+
+msgctxt "ShadowPlan,PlacedHidden"
+msgid "Placed {Blueprint} [{Id}], {Count} {Count}|plural(zero=objects,one=object,two=objects,few=objects,many=objects,other=objects). Plans are hidden."
+msgstr "Размещён план «{Blueprint}» [{Id}], {Count} {Count}|plural(one=объект,few=объекта,many=объектов,other=объекта). Планы скрыты."
+
+msgctxt "ShadowPlan,PlansHidden"
+msgid "Plans hidden."
+msgstr "Планы скрыты."
+
+msgctxt "ShadowPlan,PlansVisible"
+msgid "Plans visible."
+msgstr "Планы видны."
+
+msgctxt "ShadowPlan,PositionPreview"
+msgid "Position a Build Gun preview at the new origin first."
+msgstr "Сначала наведите голограмму на новое место."
+
+msgctxt "ShadowPlan,Removed"
+msgid "Removed plan [{Id}]."
+msgstr "План [{Id}] удалён."
+
+msgctxt "ShadowPlan,RenderFailed"
+msgid "Could not render the snapshot. Check the mesh/material and log."
+msgstr "Не удалось отобразить снимок плана. Проверьте модели, материалы и журнал."
+
+msgctxt "ShadowPlan,SelectBlueprint"
+msgid "Select a blueprint with the Build Gun first."
+msgstr "Сначала выберите чертёж в строительном меню."
+
+msgctxt "ShadowPlan,SelectPlan"
+msgid "Select a plan first."
+msgstr "Сначала выберите план."
+
+msgctxt "ShadowPlan,Selected"
+msgid "Selected {Blueprint} [{Id}] at {Position} cm, rotation {Rotation}"
+msgstr "Выбран план «{Blueprint}» [{Id}]. Положение: {Position} см, поворот: {Rotation}"
+
+msgctxt "ShadowPlan,ViewChanged"
+msgid "Plan view: {Mode}."
+msgstr "Вид планов: {Mode}."
+
+msgctxt "ShadowPlan,ViewFailed"
+msgid "Could not display plans in {Mode} view."
+msgstr "Не удалось включить вид «{Mode}» для планов."
+
+msgctxt "ShadowPlan,WireframeView"
+msgid "Wireframe"
+msgstr "Контуры"
+
+msgctxt "ShadowPlanClear,Cancelled"
+msgid "Cancelled clearing plans in view."
+msgstr "Очистка планов в кадре отменена."
+
+msgctxt "ShadowPlanClear,ClearTargets"
+msgid "Clear in view: {Count} {Count}|plural(zero=targets,one=target,two=targets,few=targets,many=targets,other=targets)."
+msgstr "В кадре {Count} {Count}|plural(one=план,few=плана,many=планов,other=плана) для удаления."
+
+msgctxt "ShadowPlanClear,Cleared"
+msgid "Cleared {Count} {Count}|plural(zero=plans,one=plan,two=plans,few=plans,many=plans,other=plans) from the requested view."
+msgstr "{Count}|plural(one=Удалён,few=Удалено,many=Удалено,other=Удалено) {Count} {Count}|plural(one=план,few=плана,many=планов,other=плана) из кадра."
+
+msgctxt "ShadowPlanClear,Count"
+msgid "Plans in view: {Count}"
+msgstr "В кадре планов: {Count}"
+
+msgctxt "ShadowPlanClear,GenericHint"
+msgid "Repeat Clear plans in view to confirm. Esc to cancel."
+msgstr "Повторите «Очистить планы в кадре», чтобы подтвердить. Esc — отмена."
+
+msgctxt "ShadowPlanClear,KeyHint"
+msgid "{Key} to confirm. Esc to cancel."
+msgstr "{Key} — подтвердить. Esc — отмена."
+
+msgctxt "ShadowPlanMenu,BuildPreview"
+msgid "Open build preview"
+msgstr "Открыть предпросмотр"
+
+msgctxt "ShadowPlanMenu,Cancel"
+msgid "Cancel (Esc)"
+msgstr "Отмена (Esc)"
+
+msgctxt "ShadowPlanMenu,ConfirmMove"
+msgid "Confirm move"
+msgstr "Подтвердить перенос"
+
+msgctxt "ShadowPlanMenu,Delete"
+msgid "Delete"
+msgstr "Удалить"
+
+msgctxt "ShadowPlanMenu,HideAlignmentGuide"
+msgid "Hide alignment guide"
+msgstr "Скрыть ориентир"
+
 msgctxt "ShadowPlanMenu,Move"
 msgid "Move"
 msgstr "Переместить"
+
+msgctxt "ShadowPlanMenu,MoveCancelled"
+msgid "Cancelled move for plan [{Id}]."
+msgstr "Перенос плана [{Id}] отменён."
+
+msgctxt "ShadowPlanMenu,MoveConfirmGeneric"
+msgid "Open the plan menu again to confirm."
+msgstr "Откройте меню плана ещё раз для подтверждения."
+
+msgctxt "ShadowPlanMenu,MoveConfirmWithKey"
+msgid "Press {Key} to open move confirmation."
+msgstr "Нажмите {Key}, чтобы открыть меню подтверждения переноса."
+
+msgctxt "ShadowPlanMenu,MoveInstructions"
+msgid "Select a Blueprint in the Build Gun and aim at the destination. For fine adjustment, lock the preview with H and use the arrow keys (default bindings). {Confirm} Press Esc to cancel."
+msgstr "Выберите чертёж в строительном меню и наведите голограмму на новое место. Для точной подгонки зафиксируйте голограмму клавишей H и используйте стрелки (клавиши по умолчанию). {Confirm} Esc — отмена."
+
+msgctxt "ShadowPlanMenu,PlaceOnRoof"
+msgid "Place Blueprint on roof"
+msgstr "Разместить чертёж на крыше"
+
+msgctxt "ShadowPlanMenu,PlanUnavailable"
+msgid "That plan is no longer available."
+msgstr "Этот план больше недоступен."
+
+msgctxt "ShadowPlanMenu,ShowAlignmentGuide"
+msgid "Show alignment guide"
+msgstr "Показать ориентир"
+
+msgctxt "ShadowPlanningControls,AimMovePreview"
+msgid "Select a Blueprint in the Build Gun and aim at the destination"
+msgstr "Выберите чертёж в строительном меню и наведите голограмму на новое место"
+
+msgctxt "ShadowPlanningControls,AimedPlanLabel"
+msgid "Under the crosshair"
+msgstr "Под прицелом"
+
+msgctxt "ShadowPlanningControls,CancelMove"
+msgid "Cancel move"
+msgstr "Отменить перенос"
+
+msgctxt "ShadowPlanningControls,ConfirmMove"
+msgid "Confirm move"
+msgstr "Подтвердить перенос"
+
+msgctxt "ShadowPlanningControls,FineMove"
+msgid "Fine adjustment"
+msgstr "Точная подгонка"
+
+msgctxt "ShadowPlanningControls,FineMoveKeys"
+msgid "H and arrow keys by default"
+msgstr "H и стрелки по умолчанию"
+
+msgctxt "ShadowPlanningControls,MoveDestination"
+msgid "New position"
+msgstr "Новая позиция"
+
+msgctxt "ShadowPlanningControls,MoveMenu"
+msgid "Confirmation menu"
+msgstr "Меню подтверждения"
+
+msgctxt "ShadowPlanningControls,MovingPlan"
+msgid "Moving plan"
+msgstr "Перенос плана"
+
+msgctxt "ShadowPlanningControls,OpenMenu"
+msgid "Plan menu"
+msgstr "Меню плана"
+
+msgctxt "ShadowPlanningControls,Place"
+msgid "Place plan"
+msgstr "Разместить план"
+
+msgctxt "ShadowPlanningControls,Settings"
+msgid "Settings → Key Bindings → Shadow Architect"
+msgstr "Настройки → Назначение клавиш → Shadow Architect"
+
+msgctxt "ShadowPlanningControls,SupportModeLabel"
+msgid "Support"
+msgstr "Опора"
+
+msgctxt "ShadowPlanningControls,ToggleSupport"
+msgid "Switch support"
+msgstr "Сменить опору"
+
+msgctxt "ShadowPlanningControls,Unassigned"
+msgid "Unassigned"
+msgstr "Не назначено"
+
+msgctxt "ShadowPlanningControls,WorldAndPlans"
+msgid "World and plans"
+msgstr "Мир и планы"
+
+msgctxt "ShadowPlanningControls,WorldOnly"
+msgid "World only"
+msgstr "Только мир"
+
+msgctxt "ShadowRoofStack,AimAtRoof"
+msgid "Aim at the top of a flat metal roof or concrete 1 m slab."
+msgstr "Наведитесь на верх плоской металлической крыши или бетонной плиты 1 м."
+
+msgctxt "ShadowRoofStack,CannotMeasureBottom"
+msgid "Could not measure the bottom of the selected blueprint."
+msgstr "Не удалось определить высоту нижней грани чертежа."
+
+msgctxt "ShadowRoofStack,PlacedOnRoof"
+msgid "{Placement} Roof height {Height} cm."
+msgstr "{Placement} Высота крыши: {Height} см."
+
+msgctxt "ShadowRoofStack,RoofPlacementUnavailable"
+msgid "Place Blueprint on roof requires gameplay input and a visible plan in Ghost or Wireframe view."
+msgstr "Для размещения чертежа на крыше нужен видимый план в режиме «Голограмма» или «Контуры». Вернитесь к управлению персонажем."
+
+msgctxt "ShadowRoofStack,UprightPlanRequired"
+msgid "Place the lower plan upright before stacking blueprints."
+msgstr "Перед размещением чертежа сверху выровняйте нижний план."

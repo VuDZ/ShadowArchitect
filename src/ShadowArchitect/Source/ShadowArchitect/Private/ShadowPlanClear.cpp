@@ -122,7 +122,7 @@ void AShadowPlanSubsystem::RequestClearInView()
             DeletePlan(Id);
             ++Removed;
         }
-        Notify(FText::Format(LOCTEXT("Cleared", "Cleared {Count} {Count}|plural(one=plan,other=plans) from the requested view."),
+        Notify(FText::Format(LOCTEXT("Cleared", "Cleared {Count} {Count}|plural(zero=plans,one=plan,two=plans,few=plans,many=plans,other=plans) from the requested view."),
             FFormatNamedArguments{{ TEXT("Count"), Removed }}));
         return;
     }
@@ -154,7 +154,7 @@ void AShadowPlanSubsystem::RequestClearInView()
         }
     }
 
-    Notify(FText::Format(LOCTEXT("ClearTargets", "Clear in view: {Count} {Count}|plural(one=target,other=targets)."),
+    Notify(FText::Format(LOCTEXT("ClearTargets", "Clear in view: {Count} {Count}|plural(zero=targets,one=target,two=targets,few=targets,many=targets,other=targets)."),
         FFormatNamedArguments{{ TEXT("Count"), Targets.Num() }}));
     if (Targets.IsEmpty()) return;
     auto Confirmation = MakeShared<FShadowClearInView>(*this, *PC, *Viewport, MoveTemp(Targets));

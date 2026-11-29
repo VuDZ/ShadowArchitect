@@ -81,11 +81,11 @@ void AShadowPlanSubsystem::BindControls()
         { TEXT("Command"), FText::AsCultureInvariant(TEXT("/shadowplace")) }
     };
     if (Key.IsEmpty())
-        Notify(FText::Format(LOCTEXT("ReadyWithCommand", "Ready. {Count} saved {Count}|plural(one=plan,other=plans). Place with {Command}."), Arguments));
+        Notify(FText::Format(LOCTEXT("ReadyWithCommand", "Ready. {Count} saved {Count}|plural(zero=plans,one=plan,two=plans,few=plans,many=plans,other=plans). Place with {Command}."), Arguments));
     else
     {
         Arguments.Add(TEXT("Key"), Key);
-        Notify(FText::Format(LOCTEXT("ReadyWithKey", "Ready. {Count} saved {Count}|plural(one=plan,other=plans). Place with {Key} or {Command}."), Arguments));
+        Notify(FText::Format(LOCTEXT("ReadyWithKey", "Ready. {Count} saved {Count}|plural(zero=plans,one=plan,two=plans,few=plans,many=plans,other=plans). Place with {Key} or {Command}."), Arguments));
     }
 }
 
