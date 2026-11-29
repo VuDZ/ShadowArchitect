@@ -8,7 +8,7 @@
 
 ## С чего начать
 
-`CaptureBlueprint` берёт корни из `AFGBlueprintHologram`; обычная одиночная голограмма не предоставляет эту карту. Для рендера уже достаточно позиции, деталей, мешей или локальных габаритов. [Захват геометрии](../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowCapture.cpp) · [Данные снимка](../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowPlan.h) · [Управление планами](../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowPlan.cpp)
+`CaptureBlueprint` берёт корни из `AFGBlueprintHologram`; обычная одиночная голограмма не предоставляет эту карту. Для рендера уже достаточно позиции, деталей, мешей или локальных габаритов. [Захват геометрии](../../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowCapture.cpp) · [Данные снимка](../../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowPlan.h) · [Управление планами](../../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowPlan.cpp)
 
 ## Работа
 
@@ -32,7 +32,7 @@
 
 ## Контрольный прогон Shipping
 
-29 ноября 2026 года. Основа `5693e49` с изменениями P04. Satisfactory Steam CL `520140`, SML `3.12.1`, Shadow Architect `0.3.2` с P04. Вход `SAQ_BASE_01`, выход и вход повторной загрузки `SAQ_P04_02`. Хеш первого входного слота совпал после прогона. [Сценарий SaveCheck](../../background-testing.md#p04-одиночный-фундамент-и-станок)
+29 ноября 2026 года. Основа `5693e49` с изменениями P04. Satisfactory Steam CL `520140`, SML `3.12.1`, Shadow Architect `0.3.2` с P04. Вход `SAQ_BASE_01`, выход и вход повторной загрузки `SAQ_P04_02`. Хеш первого входного слота совпал после прогона. [Сценарий SaveCheck](../../../background-testing.md#p04-одиночный-фундамент-и-станок)
 
 - **Фундамент FICSIT 8×8×1 м**, GUID `8F266A4A4F896C8D70AADFAB380BA2C9`. Якорь `(-231169.920, -117918.979, 10443.016)` см, поворот `0° → 45°`. Края корпуса от `(-231735.607, -118484.667, 10392.066)` до `(-230604.235, -117353.294, 10499.476)` см. Один меш.
 - **Литейная**, GUID `488651B248915F3548ED38AA266CEE05`. Якорь `(-229569.920, -117918.979, 10393.026)` см, поворот `90° → 0°`. Края корпуса от `(-229978.980, -118492.253, 10393.172)` до `(-229121.544, -117523.787, 11270.245)` см. Три меша, два входа и один выход.
@@ -48,4 +48,4 @@ p04-final-place.log:2843  pass=1 reload=0 save=1
 p04-final-reload.log:2384 pass=1 reload=1 result=compare reloaded GUIDs, poses, meshes, inventory and real buildings
 ```
 
-[Индекс задач и условия игрового прогона](../../work-plan.md)
+[Индекс задач и условия игрового прогона](../../../work-plan.md)

@@ -8,7 +8,7 @@
 
 ## С чего начать
 
-`TryPlace` использует `ActivePreview`, вызывает `CaptureBlueprint` и добавляет план после успешного `ShowPlan`. Обработчик P02 должен вызвать этот путь один раз на законченное подтверждение. [Управление планами](../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowPlan.cpp) · [Захват геометрии](../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowCapture.cpp)
+`TryPlace` использует `ActivePreview`, вызывает `CaptureBlueprint` и добавляет план после успешного `ShowPlan`. Обработчик P02 должен вызвать этот путь один раз на законченное подтверждение. [Управление планами](../../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowPlan.cpp) · [Захват геометрии](../../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowCapture.cpp)
 
 ## Работа
 
@@ -26,7 +26,7 @@
 
 ## Контрольный прогон Shipping
 
-29 ноября 2026 года. Ревизия `669cd9c` с изменениями P03. Satisfactory Steam CL `520140`, SML `3.12.1`, Shadow Architect `0.3.2` с P03. Входной слот `SAQ_BASE_01`, отдельная библиотека `QA_A`, новый профиль. Автосохранение отключено, хеш входного слота совпал, выходного слота нет. [Повторение прогона](../../background-testing.md#p03-подтверждение-blueprint-обычным-кликом)
+29 ноября 2026 года. Ревизия `669cd9c` с изменениями P03. Satisfactory Steam CL `520140`, SML `3.12.1`, Shadow Architect `0.3.2` с P03. Входной слот `SAQ_BASE_01`, отдельная библиотека `QA_A`, новый профиль. Автосохранение отключено, хеш входного слота совпал, выходного слота нет. [Повторение прогона](../../../background-testing.md#p03-подтверждение-blueprint-обычным-кликом)
 
 SaveCheck подал нажатие, повтор и отпускание ЛКМ для каждой из трёх поз. Ожидался один план на клик. После каждого клика появился один новый видимый план из восьми деталей. Все три плана остались видимыми, а дельты реальных объектов, инвентаря и запаса материалов в центральном хранилище были нулевыми. В первых трёх кликах не хватало трёх единиц проволоки. Штатный Blueprint в конце прогона построился после пополнения запаса.
 
@@ -44,4 +44,4 @@ p03-blueprint.log:2955  step=5 plans_delta=0 added=8 removed=0 stock_same=0 refu
 p03-blueprint.log:2956  pass=1 step=5 result=three plans, invalid preview refused, native build restored
 ```
 
-[Индекс задач и условия игрового прогона](../../work-plan.md)
+[Индекс задач и условия игрового прогона](../../../work-plan.md)

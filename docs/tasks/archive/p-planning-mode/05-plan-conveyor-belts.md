@@ -8,7 +8,7 @@
 
 ## С чего начать
 
-Лента получает форму после выбора обоих концов. Текущий захват может заменять сплайны габаритами. Сверьте протокол P01 и возможности представления P04 перед изменением поведения. [Захват геометрии](../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowCapture.cpp) · [Управление планами](../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowPlan.cpp) · [Рендер проекции](../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowProjection.cpp)
+Лента получает форму после выбора обоих концов. Текущий захват может заменять сплайны габаритами. Сверьте протокол P01 и возможности представления P04 перед изменением поведения. [Захват геометрии](../../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowCapture.cpp) · [Управление планами](../../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowPlan.cpp) · [Рендер проекции](../../../../src/ShadowArchitect/Source/ShadowArchitect/Private/ShadowProjection.cpp)
 
 ## Работа
 
@@ -41,4 +41,4 @@ Steam-клиент Shipping Satisfactory 1.2.5.1 CL `520140`, SML `3.12.1`, Shad
 
 Запишите результаты отдельно для прямой и изогнутой ленты. Параллелепипед сам по себе не подтверждает воспроизведение изгиба.
 
-[Индекс задач и условия игрового прогона](../../work-plan.md)
+[Индекс задач и условия игрового прогона](../../../work-plan.md)

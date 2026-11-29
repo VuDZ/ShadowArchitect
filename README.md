@@ -2,9 +2,9 @@
 
 Планирование фабрики в одиночной Satisfactory. Игрок выставляет пользовательский Blueprint штатным Build Gun и отдельной клавишей фиксирует его проекцию. Исходники рассчитаны на Windows Steam, Satisfactory **CL 520140**, SML **3.12.1** и UE **5.6.1-CSS**. [Совместимость в релизе SML](https://github.com/satisfactorymodding/SatisfactoryModLoader/releases/tag/v3.12.1)
 
-**Локальная сборка 0.3.2 для Steam Windows.** Shadow Architect использует выбранный в Satisfactory язык. Доступны русский и английский. Для остальных языков игра показывает английские тексты мода. После применения языка откройте меню плана, чтобы увидеть новые подписи. Распакуйте архив в `<игра>/FactoryGame/Mods/GameFeatures/ShadowArchitect/` рядом с SML 3.12.1. [Установочный ZIP](dist/ShadowArchitect-0.3.2-Steam-Windows.zip) · [Проверка языков](docs/tasks/l-localization/03-verify-game-language.md)
+**Локальная сборка 0.3.2 для Steam Windows.** Shadow Architect использует выбранный в Satisfactory язык. Доступны русский и английский. Для остальных языков игра показывает английские тексты мода. После применения языка откройте меню плана, чтобы увидеть новые подписи. Распакуйте архив в `<игра>/FactoryGame/Mods/GameFeatures/ShadowArchitect/` рядом с SML 3.12.1. [Установочный ZIP](dist/ShadowArchitect-0.3.2-Steam-Windows.zip) · [Проверка языков](docs/tasks/archive/l-localization/03-verify-game-language.md)
 
-**Предыдущая локальная сборка 0.3.1 для Steam Windows.** При переходе Ghost → Wireframe штатно меняются материалы существующих компонентов. [Установочный ZIP](dist/ShadowArchitect-0.3.1-Steam-Windows.zip) · [Проверка F06](docs/tasks/f-projection-performance/06-enable-wireframe-reuse-in-release.md)
+**Предыдущая локальная сборка 0.3.1 для Steam Windows.** При переходе Ghost → Wireframe штатно меняются материалы существующих компонентов. [Установочный ZIP](dist/ShadowArchitect-0.3.1-Steam-Windows.zip) · [Проверка F06](docs/tasks/archive/f-projection-performance/06-enable-wireframe-reuse-in-release.md)
 
 **Предыдущая локальная сборка 0.3.0 для Steam Windows.** Добавлены опора на видимые планы, подсветка пересечений и боковая панель действующих клавиш. Обновлено меню плана. [Карточки размещения на голограммах](docs/tasks/archive/h-hologram-placement/)
 
