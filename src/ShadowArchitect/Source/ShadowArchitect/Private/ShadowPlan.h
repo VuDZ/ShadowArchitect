@@ -52,6 +52,22 @@ struct FShadowConveyorPort
     UPROPERTY(SaveGame) bool bOutput = false;
 };
 
+UENUM()
+enum class EShadowPortDirection : uint8
+{
+    Neutral,
+    Input,
+    Output
+};
+
+USTRUCT()
+struct FShadowPipePort
+{
+    GENERATED_BODY()
+    UPROPERTY(SaveGame) FTransform InPlan;
+    UPROPERTY(SaveGame) EShadowPortDirection Direction = EShadowPortDirection::Neutral;
+};
+
 USTRUCT()
 struct FShadowPlacement
 {
@@ -63,6 +79,8 @@ struct FShadowPlacement
     UPROPERTY(SaveGame) TArray<FShadowPart> Parts;
     UPROPERTY(SaveGame) FString BlueprintSourceProof;
     UPROPERTY(SaveGame) TArray<FShadowConveyorPort> ConveyorPorts;
+    UPROPERTY(SaveGame) TArray<FShadowPipePort> PipePorts;
+    UPROPERTY(SaveGame) TArray<FTransform> ConveyorFlowArrows;
 };
 
 // Alignment geometry belongs to the current viewport, outside the save data.
@@ -117,7 +135,7 @@ private:
     FBox LocalPlanBounds{ForceInit};
     bool BuildParts(const FShadowPlacement& Plan, UStaticMesh& Cube,
         UMaterialInterface& MeshMaterial, UMaterialInterface& ProxyMaterial, FShadowProjectionProfile* Profile);
-    void AddConveyorPorts(const TArray<FShadowConveyorPort>& Ports, FShadowProjectionProfile* Profile);
+    void AddConnectionIndicators(const FShadowPlacement& Plan, FShadowProjectionProfile* Profile);
     void AddMesh(UStaticMesh& Asset, UMaterialInterface& Material, const FTransform& Relative,
         FShadowProjectionProfile* Profile, FName Tag = NAME_None, const TArray<FTransform>* Instances = nullptr);
 };
@@ -137,6 +155,7 @@ class AShadowPlanSubsystem : public AModSubsystem, public IFGSaveInterface
 public:
     AShadowPlanSubsystem();
     bool TryPlace(FText& Result);
+    bool IsPlanningMode() const { return bPlanningMode; }
     virtual bool ShouldSave_Implementation() const override { return true; }
     virtual bool NeedTransform_Implementation() override { return false; }
     virtual void PostLoadGame_Implementation(int32 SaveVersion, int32 GameVersion) override;
@@ -156,6 +175,8 @@ private:
     UPROPERTY(Transient) TObjectPtr<UMaterialInterface> ShadowMaterial;
     UPROPERTY(Config) FInputChord BuildPreviewChord;
     EShadowView ViewMode = EShadowView::Ghost;
+    bool bPlanningMode = false;
+    TWeakObjectPtr<UFGBuildGunStateBuild> PlanningPress;
     bool bUsePlanSupport = false;
     TWeakObjectPtr<AFGBlueprintHologram> SupportGeometryPreview;
     TWeakObjectPtr<UFGBlueprintDescriptor> SupportGeometrySource;
@@ -193,6 +214,8 @@ private:
     AFGHologram* ActivePreview() const;
     bool AddCapturedPlan(FShadowPlacement Plan, FText& Result);
     void Place();
+    void TogglePlanningMode();
+    bool IsPlanningBuild(const UFGBuildGunStateBuild& State) const;
     void TogglePlacementSupport();
     static void InstallPlacementSupportHooks();
     static void RemovePlacementSupportHooks();

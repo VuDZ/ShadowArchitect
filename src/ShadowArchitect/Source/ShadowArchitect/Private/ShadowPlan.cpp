@@ -174,6 +174,27 @@ void AShadowPlanSubsystem::Place()
     Notify(Result);
 }
 
+void AShadowPlanSubsystem::TogglePlanningMode()
+{
+    if (GetNetMode() != NM_Standalone)
+    {
+        Notify(NSLOCTEXT("ShadowPlanningMode", "StandaloneOnly", "Planning mode is available in single-player only."));
+        return;
+    }
+    bPlanningMode = !bPlanningMode;
+    UE_LOG(LogShadowArchitect, Display, TEXT("Planning mode enabled=%d"), bPlanningMode);
+}
+
+bool AShadowPlanSubsystem::IsPlanningBuild(const UFGBuildGunStateBuild& State) const
+{
+    if (!bPlanningMode || GetNetMode() != NM_Standalone || !State.HasAuthority()) return false;
+    const auto* Controller = GetWorld()->GetFirstPlayerController();
+    const auto* Player = IsValid(Controller) && Controller->IsLocalController()
+        ? Cast<AFGCharacterPlayer>(Controller->GetPawn()) : nullptr;
+    const auto* Gun = State.GetBuildGun();
+    return IsValid(Player) && IsValid(Gun) && Gun == Player->GetBuildGun();
+}
+
 bool AShadowPlanSubsystem::TryPlace(FText& Result)
 {
     auto* Preview = Cast<AFGBlueprintHologram>(ActivePreview());

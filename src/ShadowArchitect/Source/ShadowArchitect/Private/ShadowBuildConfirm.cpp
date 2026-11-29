@@ -19,6 +19,8 @@ namespace
 #if !WITH_EDITOR
 FDelegateHandle ConstructHook;
 FDelegateHandle ConstructedHook;
+FDelegateHandle PlanningPressHook;
+FDelegateHandle PlanningReleaseHook;
 
 AShadowPlanSubsystem* LocalPlans(UWorld* World)
 {
@@ -31,12 +33,48 @@ AShadowPlanSubsystem* LocalPlans(UWorld* World)
 void AShadowPlanSubsystem::InstallPlanConstructionHooks()
 {
 #if !WITH_EDITOR
+    PlanningPressHook = SUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFire_Implementation,
+        [](auto& Scope, UFGBuildGunStateBuild* State)
+        {
+            if (!IsInGameThread()) return;
+            auto* Plans = LocalPlans(State->GetWorld());
+            if (!IsValid(Plans)) return;
+            Plans->PlanningPress.Reset();
+            if (!Plans->IsPlanningBuild(*State)) return;
+
+            Scope.Cancel();
+            Plans->PlanningPress = State;
+            if (!CanUsePlanControls(*State->GetWorld()->GetFirstPlayerController()) || Plans->IsPlanMenuOpen() || Plans->ClearInView) return;
+            auto* Preview = State->GetHologram();
+            if (IsValid(Preview) && Preview == Plans->PlanBuildPreview.Get())
+                Plans->Notify(NSLOCTEXT("ShadowPlanningMode", "BuildPlan", "Turn off planning mode to build a saved plan."));
+            else if (IsValid(Preview) && !Preview->IsA<AFGBlueprintHologram>())
+                Plans->Notify(NSLOCTEXT("ShadowPlanningMode", "Unsupported", "Planning mode places Blueprints only. Turn it off to build."));
+            else
+                Plans->Place();
+        });
+    PlanningReleaseHook = SUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFireRelease_Implementation,
+        [](auto& Scope, UFGBuildGunStateBuild* State)
+        {
+            if (!IsInGameThread()) return;
+            auto* Plans = LocalPlans(State->GetWorld());
+            if (!IsValid(Plans)) return;
+            // A press owned by planning mode must stay consumed even if the mode was toggled before release.
+            const bool bPlanningPress = Plans->PlanningPress.Get() == State;
+            if (bPlanningPress) Plans->PlanningPress.Reset();
+            if (bPlanningPress || Plans->IsPlanningBuild(*State)) Scope.Cancel();
+        });
     ConstructHook = SUBSCRIBE_METHOD(UFGBuildGunStateBuild::Server_ConstructHologram,
         [](auto& Scope, UFGBuildGunStateBuild* State, FNetConstructionID Id, FConstructHologramMessage Message)
         {
             if (!IsInGameThread() || !State->HasAuthority()) return;
             auto* Plans = LocalPlans(State->GetWorld());
             if (!IsValid(Plans)) return;
+            if (Plans->IsPlanningBuild(*State))
+            {
+                Scope.Cancel();
+                return;
+            }
 
             auto* Source = State->GetActiveBlueprintDescriptor();
             if (Plans->bConfirmingPlanBuild || (Plans->ClosingBuildState.Get() == State && Plans->ClosingBuildSource.Get() == Source))
@@ -88,6 +126,8 @@ void AShadowPlanSubsystem::RemovePlanConstructionHooks()
 #if !WITH_EDITOR
     UNSUBSCRIBE_METHOD(AFGPlayerState::Native_OnBlueprintConstructed, ConstructedHook);
     UNSUBSCRIBE_METHOD(UFGBuildGunStateBuild::Server_ConstructHologram, ConstructHook);
+    UNSUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFireRelease_Implementation, PlanningReleaseHook);
+    UNSUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFire_Implementation, PlanningPressHook);
 #endif
 }
 

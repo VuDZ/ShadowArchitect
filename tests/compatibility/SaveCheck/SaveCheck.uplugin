@@ -9,6 +9,10 @@
     {
       "Name": "AbstractInstance",
       "Enabled": true
+    },
+    {
+      "Name": "SML",
+      "Enabled": true
     }
   ],
   "Modules": [

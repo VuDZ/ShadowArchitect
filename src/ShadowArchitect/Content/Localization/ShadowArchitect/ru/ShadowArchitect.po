@@ -161,6 +161,10 @@ msgctxt "ShadowInput,PlacementSupport"
 msgid "Use holograms for placement"
 msgstr "Опора на голограммы"
 
+msgctxt "ShadowInput,PlanningMode"
+msgid "Toggle planning mode"
+msgstr "Переключить режим планирования"
+
 msgctxt "ShadowInput,Select"
 msgid "Select next plan"
 msgstr "Выбрать следующий план"
@@ -377,6 +381,10 @@ msgctxt "ShadowPlanningControls,ConfirmMove"
 msgid "Confirm move"
 msgstr "Подтвердить перенос"
 
+msgctxt "ShadowPlanningControls,ExitPlanningMode"
+msgid "Exit planning mode"
+msgstr "Выйти из режима планирования"
+
 msgctxt "ShadowPlanningControls,FineMove"
 msgid "Fine adjustment"
 msgstr "Точная подгонка"
@@ -384,6 +392,10 @@ msgstr "Точная подгонка"
 msgctxt "ShadowPlanningControls,FineMoveKeys"
 msgid "H and arrow keys by default"
 msgstr "H и стрелки по умолчанию"
+
+msgctxt "ShadowPlanningControls,ModeActive"
+msgid "Planning mode active"
+msgstr "Режим планирования включён"
 
 msgctxt "ShadowPlanningControls,MoveDestination"
 msgid "New position"
@@ -428,6 +440,18 @@ msgstr "Мир и планы"
 msgctxt "ShadowPlanningControls,WorldOnly"
 msgid "World only"
 msgstr "Только мир"
+
+msgctxt "ShadowPlanningMode,BuildPlan"
+msgid "Turn off planning mode to build a saved plan."
+msgstr "Выключите режим планирования, чтобы построить по сохранённому плану."
+
+msgctxt "ShadowPlanningMode,StandaloneOnly"
+msgid "Planning mode is available in single-player only."
+msgstr "Режим планирования доступен в одиночной игре."
+
+msgctxt "ShadowPlanningMode,Unsupported"
+msgid "Planning mode places Blueprints only. Turn it off to build."
+msgstr "В режиме планирования можно размещать только чертежи. Выключите его, чтобы строить."
 
 msgctxt "ShadowRoofStack,AimAtRoof"
 msgid "Aim at the top of a flat metal roof or concrete 1 m slab."

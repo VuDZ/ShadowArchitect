@@ -4,12 +4,17 @@
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "FGGameUserSettings.h"
+#include "FGInputLibrary.h"
 #include "FGPlayerController.h"
 #include "FGSaveSession.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/FileManager.h"
 #include "Kismet/KismetInternationalizationLibrary.h"
 #include "Layout/WidgetPath.h"
+#include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "PlanMenuPointer.h"
 #include "UI/FGButtonWidget.h"
@@ -19,6 +24,7 @@
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 #include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/SWindow.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckLocalizationSettings, Log, All);
 
@@ -72,10 +78,31 @@ bool ClickKeybindingsTab(UWorld& World)
     return false;
 }
 
+bool ClickBindingButton(UButton& Button)
+{
+    FWidgetPath Path;
+    if (!WidgetPath(Button, Path)) return false;
+    const auto& Geometry = Path.Widgets.Last().Geometry;
+    const FVector2D Position = Geometry.LocalToAbsolute(Geometry.GetLocalSize() * 0.5);
+    auto& Slate = FSlateApplication::Get();
+    const auto Hit = Slate.LocateWindowUnderMouse(Position, Slate.GetInteractiveTopLevelWindows());
+    if (!Hit.IsValid() || !Hit.ContainsWidget(Button.GetCachedWidget().Get())) return false;
+    const FVector2D Previous = Slate.GetCursorPos();
+    Slate.SetCursorPos(Position);
+    Slate.ProcessMouseMoveEvent(FPointerEvent(FSlateApplication::CursorPointerIndex, Position, Previous, {}, FKey(), 0, FModifierKeysState()));
+    const FPointerEvent Down(FSlateApplication::CursorPointerIndex, Position, Position,
+        { EKeys::LeftMouseButton }, EKeys::LeftMouseButton, 0, FModifierKeysState());
+    const FPointerEvent Up(FSlateApplication::CursorPointerIndex, Position, Position,
+        {}, EKeys::LeftMouseButton, 0, FModifierKeysState());
+    const bool bDown = Slate.ProcessMouseButtonDownEvent(Hit.GetWindow()->GetNativeWindow(), Down);
+    return Slate.ProcessMouseButtonUpEvent(Up) && bDown;
+}
+
 class FLocalizationSettingsCheck
 {
 public:
-    explicit FLocalizationSettingsCheck(FString InDirectory) : Directory(MoveTemp(InDirectory)) {}
+    FLocalizationSettingsCheck(FString InDirectory, bool bInPlanningMode, bool bInRebindPlanning)
+        : Directory(MoveTemp(InDirectory)), bPlanningMode(bInPlanningMode), bRebindPlanning(bInRebindPlanning) {}
 
     bool Tick(float)
     {
@@ -96,7 +123,7 @@ public:
     }
 
 private:
-    enum class EStep { Pause, Options, Keybindings, Row, Frame };
+    enum class EStep { Pause, Options, Keybindings, Row, Rebind, Frame };
 
     bool Finish(bool bPass, const TCHAR* Result) const
     {
@@ -141,6 +168,21 @@ private:
         }
         if (Step == EStep::Frame)
             return IFileManager::Get().FileSize(*Frame) > 0 ? Finish(bFramePass, *Outcome) : true;
+        if (Step == EStep::Rebind)
+        {
+            auto& Slate = FSlateApplication::Get();
+            const FKeyEvent Event(EKeys::F2, FModifierKeysState(), FInputDeviceId::CreateFromInternalId(0), false, 0, 0, 0);
+            if (Age == 1) Slate.ProcessKeyDownEvent(Event);
+            if (Age == 2) Slate.ProcessKeyUpEvent(Event);
+            if (Age < 6) return true;
+            FKey Actual;
+            TArray<FKey> Modifiers;
+            if (!UFGInputLibrary::GetCurrentMappingForAction(World.GetFirstPlayerController(), TEXT("ShadowArchitect.PlanningMode"), Actual, Modifiers)
+                || Actual != EKeys::F2 || !Modifiers.IsEmpty()) return true;
+            if (auto* Settings = UFGGameUserSettings::GetFGGameUserSettings()) Settings->SaveSettings();
+            UE_LOG(LogSaveCheckLocalizationSettings, Display, TEXT("rebind_route=stock_menu_pointer old=F8 new=F2"));
+            return RequestFrame(TEXT("Rebound planning mode through stock keybindings"), true);
+        }
 
         auto* Pause = UI.GetPauseMenu();
         if (!Pause) return true;
@@ -167,8 +209,11 @@ private:
 
         const FString Language = UKismetInternationalizationLibrary::GetCurrentLanguage();
         const bool bRussian = Language == TEXT("ru") || Language.StartsWith(TEXT("ru-"));
-        const TCHAR* Expected = bRussian ? TEXT("Разместить план") : TEXT("Place plan");
+        const TCHAR* English = bPlanningMode ? TEXT("Toggle planning mode") : TEXT("Place plan");
+        const TCHAR* Russian = bPlanningMode ? TEXT("Переключить режим планирования") : TEXT("Разместить план");
+        const TCHAR* Expected = bRussian ? Russian : English;
         UTextBlock* Label = nullptr;
+        UButton* KeyButton = nullptr;
         FWidgetPath RowPath;
         for (TObjectIterator<UUserWidget> It; It; ++It)
         {
@@ -176,11 +221,11 @@ private:
             if (Row.IsTemplate() || Row.GetWorld() != &World
                 || !Row.GetClass()->GetName().StartsWith(TEXT("BPW_EnhancedKeybindButton"))) continue;
             auto* Text = Cast<UTextBlock>(Row.GetWidgetFromName(TEXT("mLabel")));
-            if (!Text || (Text->GetText().BuildSourceString() != TEXT("Place plan")
-                && Text->GetText().ToString() != TEXT("Разместить план"))) continue;
+            if (!Text || (Text->GetText().BuildSourceString() != English && Text->GetText().ToString() != Russian)) continue;
             if (WidgetPath(*Text, RowPath))
             {
                 Label = Text;
+                KeyButton = Cast<UButton>(Row.GetWidgetFromName(TEXT("mKeyButton")));
                 break;
             }
         }
@@ -218,12 +263,29 @@ private:
 
         UE_LOG(LogSaveCheckLocalizationSettings, Display, TEXT("language=%s widget=%s label=%s"),
             *Language, *Label->GetPathName(), Expected);
+        if (bRebindPlanning)
+        {
+            FString Profile;
+            const auto* UserSettings = GConfig->FindBranch(FName(*GGameUserSettingsIni), GGameUserSettingsIni);
+            if (!FParse::Value(FCommandLine::Get(), TEXT("UserDir="), Profile) || Profile.IsEmpty() || !UserSettings
+                || !FPaths::IsUnderDirectory(UserSettings->IniPath, FPaths::ProjectUserDir()))
+                return Finish(false, TEXT("write test requires a separate -UserDir profile"));
+            FKey Current;
+            TArray<FKey> Modifiers;
+            if (!UFGInputLibrary::GetCurrentMappingForAction(World.GetFirstPlayerController(), TEXT("ShadowArchitect.PlanningMode"), Current, Modifiers)
+                || Current != EKeys::F8 || !Modifiers.IsEmpty() || !IsValid(KeyButton) || !ClickBindingButton(*KeyButton))
+                return RequestFrame(TEXT("Could not click stock F8 planning keybind"), false);
+            Next(EStep::Rebind);
+            return true;
+        }
         return RequestFrame(TEXT("Stock keybinding row verified"), true);
     }
 
     FString Directory;
     FString Frame;
     FString Outcome;
+    bool bPlanningMode;
+    bool bRebindPlanning;
     EStep Step = EStep::Pause;
     EStep FrameStep = EStep::Pause;
     int32 Age = 0;
@@ -232,8 +294,8 @@ private:
 };
 }
 
-FTickerDelegate MakeLocalizationSettingsCheck(FString Directory)
+FTickerDelegate MakeLocalizationSettingsCheck(FString Directory, bool bPlanningMode, bool bRebindPlanning)
 {
-    const auto Check = MakeShared<FLocalizationSettingsCheck>(MoveTemp(Directory));
+    const auto Check = MakeShared<FLocalizationSettingsCheck>(MoveTemp(Directory), bPlanningMode, bRebindPlanning);
     return FTickerDelegate::CreateLambda([Check](float Delta) { return Check->Tick(Delta); });
 }

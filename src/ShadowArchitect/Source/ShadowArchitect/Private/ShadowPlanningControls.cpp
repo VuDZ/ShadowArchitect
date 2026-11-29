@@ -41,7 +41,8 @@ public:
             Viewport->RemoveViewportWidgetForPlayer(LocalPlayer.Get(), Widget.ToSharedRef());
     }
 
-    void Show(UGameViewportClient& GameViewport, ULocalPlayer& Player, TArray<FPlanningControlRow> Rows, bool bUnbound)
+    void Show(UGameViewportClient& GameViewport, ULocalPlayer& Player, TArray<FPlanningControlRow> Rows,
+        bool bUnbound, bool bPlanningMode)
     {
         if (!Widget)
         {
@@ -76,9 +77,19 @@ public:
             Box->SetWidthOverride(PanelWidth);
         }
 
-        if (Rows != LastRows || bUnbound != bLastUnbound)
+        if (Rows != LastRows || bUnbound != bLastUnbound || bPlanningMode != bLastPlanningMode)
         {
             Content->ClearChildren();
+            if (bPlanningMode)
+            {
+                Content->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
+                [
+                    SNew(STextBlock).Tag(TEXT("ShadowArchitect.PlanningMode"))
+                    .Text(LOCTEXT("ModeActive", "Planning mode active"))
+                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", 17))
+                    .ColorAndOpacity(FLinearColor(1.0f, 0.78f, 0.38f)).AutoWrapText(true)
+                ];
+            }
             for (const auto& Row : Rows)
             {
                 Content->AddSlot().AutoHeight().Padding(0, 2)
@@ -111,6 +122,7 @@ public:
             }
             LastRows = MoveTemp(Rows);
             bLastUnbound = bUnbound;
+            bLastPlanningMode = bPlanningMode;
         }
         Widget->SetVisibility(EVisibility::HitTestInvisible);
     }
@@ -131,6 +143,7 @@ private:
     TArray<FPlanningControlRow> LastRows;
     float LastWidth = 0.0f;
     bool bLastUnbound = false;
+    bool bLastPlanningMode = false;
 };
 
 void AShadowPlanSubsystem::StartPlanningControls()
@@ -157,7 +170,9 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
     const auto* Target = TargetId.IsValid()
         ? Plans.FindByPredicate([&TargetId](const auto& Plan) { return Plan.Id == TargetId; }) : nullptr;
     const FString MovingPlan = PendingPlanMoveName();
-    if (!bBlueprint && !Target && MovingPlan.IsEmpty())
+    const bool bModeActive = IsPlanningMode();
+    const bool bHasPlanControls = bBlueprint || Target || !MovingPlan.IsEmpty();
+    if (!bModeActive && !bHasPlanControls)
     {
         PlanningControls->Hide();
         return true;
@@ -171,6 +186,13 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
         bUnbound |= Key.IsEmpty();
         Rows.Add({ MoveTemp(Action), Key.IsEmpty() ? LOCTEXT("Unassigned", "Unassigned") : Key });
     };
+    if (bModeActive) AddBinding(LOCTEXT("ExitPlanningMode", "Exit planning mode"), TEXT("ShadowArchitect.PlanningMode"));
+
+    if (!bHasPlanControls)
+    {
+        PlanningControls->Show(*Viewport, *Player, MoveTemp(Rows), bUnbound, bModeActive);
+        return true;
+    }
 
     if (!MovingPlan.IsEmpty())
     {
@@ -184,7 +206,7 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
         AddBinding(LOCTEXT("ConfirmMove", "Confirm move"), TEXT("ShadowArchitect.Move"));
         AddBinding(LOCTEXT("MoveMenu", "Confirmation menu"), TEXT("ShadowArchitect.OpenPlanMenu"));
         Rows.Add({ LOCTEXT("CancelMove", "Cancel move"), EKeys::Escape.GetDisplayName() });
-        PlanningControls->Show(*Viewport, *Player, MoveTemp(Rows), bUnbound);
+        PlanningControls->Show(*Viewport, *Player, MoveTemp(Rows), bUnbound, bModeActive);
         return true;
     }
 
@@ -195,7 +217,7 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
     if (Target || PlanMenu || AlignmentPlan.IsValid())
         AddBinding(LOCTEXT("OpenMenu", "Plan menu"), TEXT("ShadowArchitect.OpenPlanMenu"));
     if (Target) Rows.Add({ LOCTEXT("AimedPlanLabel", "Under the crosshair"), FText::AsCultureInvariant(Target->BlueprintId) });
-    PlanningControls->Show(*Viewport, *Player, MoveTemp(Rows), bUnbound);
+    PlanningControls->Show(*Viewport, *Player, MoveTemp(Rows), bUnbound, bModeActive);
     return true;
 }
 

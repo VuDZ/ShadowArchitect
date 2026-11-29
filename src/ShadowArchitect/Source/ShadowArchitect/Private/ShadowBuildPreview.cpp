@@ -25,6 +25,11 @@ void AShadowPlanSubsystem::OpenSelectedBuildPreview()
 
 void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
 {
+    if (IsPlanningMode())
+    {
+        Notify(NSLOCTEXT("ShadowPlanningMode", "BuildPlan", "Turn off planning mode to build a saved plan."));
+        return;
+    }
     const auto* Plan = Plans.FindByPredicate([&Id](const auto& Placement) { return Placement.Id == Id; });
     if (!Plan || !Views.FindRef(Id).IsValid())
     {

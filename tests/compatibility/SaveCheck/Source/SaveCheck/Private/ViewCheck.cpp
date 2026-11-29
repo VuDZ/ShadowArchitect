@@ -112,14 +112,16 @@ bool Snapshot(UWorld& World, int32 Mode, int32 Count, bool bVisible, TArray<FPro
         State.Transform = Pose;
         State.View = View;
         const TInlineComponentArray<UStaticMeshComponent*> Components(View);
-        if (Components.IsEmpty() || Components.Num() != View->GetInstanceComponents().Num()
-            || (Mode == 2 && Components.Num() != 1)) return false;
+        if (Components.IsEmpty() || Components.Num() != View->GetInstanceComponents().Num()) return false;
 
         for (UStaticMeshComponent* Mesh : Components)
         {
             UMaterialInterface* Material = Mesh->GetMaterial(0);
             if (!Material || !Mesh->GetStaticMesh() || !Mesh->IsRegistered()
                 || Mesh->GetAttachParent() != View->GetRootComponent()) return false;
+            if (Mesh->ComponentHasTag(TEXT("ShadowArchitect.ConveyorPort"))
+                || Mesh->ComponentHasTag(TEXT("ShadowArchitect.PipePort"))
+                || Mesh->ComponentHasTag(TEXT("ShadowArchitect.ConveyorFlow"))) continue;
             const FName Name = Material->GetFName();
             if (Mode == 1)
             {
@@ -146,6 +148,7 @@ bool Snapshot(UWorld& World, int32 Mode, int32 Count, bool bVisible, TArray<FPro
                         ++State.RotatedInstances;
             }
         }
+        if (State.Meshes.IsEmpty() || (Mode == 2 && State.Meshes.Num() != 1)) return false;
     }
     return true;
 }

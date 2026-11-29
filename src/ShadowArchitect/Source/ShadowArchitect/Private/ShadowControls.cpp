@@ -4,10 +4,38 @@
 #include "FGPlayerInput.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
 #include "TimerManager.h"
 #include "Widgets/SWidget.h"
 
 #define LOCTEXT_NAMESPACE "ShadowControls"
+
+namespace
+{
+const FName PlanningModeMapping(TEXT("ShadowArchitect.PlanningMode"));
+
+bool IsBuildPreviewShortcutPressed(const UPlayerInput& Input, const FInputChord& Chord)
+{
+    return Input.WasJustPressed(Chord.Key) && Input.IsCtrlPressed() == Chord.bCtrl
+        && Input.IsShiftPressed() == Chord.bShift && Input.IsAltPressed() == Chord.bAlt
+        && Input.IsCmdPressed() == Chord.bCmd;
+}
+
+bool HasPlanningModeModifiers(const UFGPlayerInput& Input)
+{
+    FKey Primary;
+    TArray<FKey> Modifiers;
+    if (!Input.GetCurrentMappingForAction(PlanningModeMapping, Primary, Modifiers) || !Primary.IsValid()) return false;
+    const auto UsesModifier = [&Primary, &Modifiers](const FKey& Left, const FKey& Right)
+    {
+        return Primary == Left || Primary == Right || Modifiers.Contains(Left) || Modifiers.Contains(Right);
+    };
+    return Input.IsCtrlPressed() == UsesModifier(EKeys::LeftControl, EKeys::RightControl)
+        && Input.IsShiftPressed() == UsesModifier(EKeys::LeftShift, EKeys::RightShift)
+        && Input.IsAltPressed() == UsesModifier(EKeys::LeftAlt, EKeys::RightAlt)
+        && Input.IsCmdPressed() == UsesModifier(EKeys::LeftCommand, EKeys::RightCommand);
+}
+}
 
 bool AShadowPlanSubsystem::CanUsePlanControls(const APlayerController& Player)
 {
@@ -37,6 +65,7 @@ void AShadowPlanSubsystem::BindControls()
     };
     FControl Controls[] = {
         { TEXT("ShadowArchitect.Place"), &AShadowPlanSubsystem::Place },
+        { PlanningModeMapping, &AShadowPlanSubsystem::TogglePlanningMode },
         { TEXT("ShadowArchitect.PlacementSupport"), &AShadowPlanSubsystem::TogglePlacementSupport },
         { TEXT("ShadowArchitect.Select"), &AShadowPlanSubsystem::SelectNext },
         { TEXT("ShadowArchitect.SelectUnderCrosshair"), &AShadowPlanSubsystem::SelectPlanUnderCrosshair },
@@ -56,20 +85,28 @@ void AShadowPlanSubsystem::BindControls()
 
     CreateInputComponent(UEnhancedInputComponent::StaticClass());
     auto* Input = CastChecked<UEnhancedInputComponent>(InputComponent);
+    const FInputChord BuildBinding = BuildPreviewChord.IsValidChord()
+        ? BuildPreviewChord : FInputChord(EKeys::F8, true, true, false, false);
     for (const FControl& Control : Controls)
     {
         Input->BindActionInstanceLambda(Control.Action, ETriggerEvent::Triggered,
-            [Owner = TWeakObjectPtr<AShadowPlanSubsystem>(this), Handler = Control.Handler](const FInputActionInstance&)
+            [Owner = TWeakObjectPtr<AShadowPlanSubsystem>(this), Handler = Control.Handler, BuildBinding](const FInputActionInstance&)
             {
                 if (auto* PlansActor = Owner.Get())
                 {
                     const APlayerController* Player = PlansActor->GetWorld()->GetFirstPlayerController();
-                    if (IsValid(Player) && CanUsePlanControls(*Player)) (PlansActor->*Handler)();
+                    if (!IsValid(Player) || !CanUsePlanControls(*Player)) return;
+                    if (Handler == &AShadowPlanSubsystem::TogglePlanningMode)
+                    {
+                        // Plain F8 shares its key with legacy placement and build preview chords.
+                        const auto* CurrentInput = Cast<UFGPlayerInput>(Player->PlayerInput);
+                        if (!CurrentInput || !HasPlanningModeModifiers(*CurrentInput)
+                            || IsBuildPreviewShortcutPressed(*CurrentInput, BuildBinding)) return;
+                    }
+                    (PlansActor->*Handler)();
                 }
             });
     }
-    const FInputChord BuildBinding = BuildPreviewChord.IsValidChord()
-        ? BuildPreviewChord : FInputChord(EKeys::F8, true, true, false, false);
     Input->UInputComponent::BindKey(BuildBinding, IE_Pressed, this,
         &AShadowPlanSubsystem::OpenSelectedBuildPreview).bConsumeInput = false;
     EnableInput(PC);

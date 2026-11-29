@@ -1,0 +1,928 @@
+#include "Algo/Count.h"
+#include "Buildables/FGBuildable.h"
+#include "Components/StaticMeshComponent.h"
+#include "Containers/Ticker.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "EngineUtils.h"
+#include "Equipment/FGBuildGunBuild.h"
+#include "FGBlueprintSubsystem.h"
+#include "FGCentralStorageSubsystem.h"
+#include "FGCharacterPlayer.h"
+#include "FGChatManager.h"
+#include "FGConstructDisqualifier.h"
+#include "FGFactoryConnectionComponent.h"
+#include "FGFactorySettings.h"
+#include "FGGameState.h"
+#include "FGGameUserSettings.h"
+#include "FGInputLibrary.h"
+#include "FGInventoryComponent.h"
+#include "FGLightweightBuildableSubsystem.h"
+#include "FGPipeConnectionComponent.h"
+#include "FGPlayerState.h"
+#include "FGRecipe.h"
+#include "FGRecipeManager.h"
+#include "FGSaveSession.h"
+#include "Framework/Application/SlateApplication.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Hologram/FGBlueprintHologram.h"
+#include "Hologram/FGConveyorBeltHologram.h"
+#include "Hologram/FGFoundationHologram.h"
+#include "HAL/FileManager.h"
+#include "InputKeyEventArgs.h"
+#include "Interfaces/IPluginManager.h"
+#include "Layout/Children.h"
+#include "Materials/MaterialInstance.h"
+#include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "Patching/NativeHookManager.h"
+#include "Resources/FGBuildingDescriptor.h"
+#include "RoofStackFixture.h"
+#include "UObject/UnrealType.h"
+#include "UnrealClient.h"
+#include "Widgets/SViewport.h"
+#include "Widgets/SWindow.h"
+#include "Widgets/Text/STextBlock.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckBuildInterception, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningMode, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningPipe, Log, All);
+
+namespace
+{
+#if !WITH_EDITOR
+using FStock = TMap<TSubclassOf<UFGItemDescriptor>, int32>;
+
+int32 PlacementStep(AFGHologram* Preview)
+{
+    if (auto* Belt = Cast<AFGConveyorBeltHologram>(Preview)) return static_cast<int32>(Belt->GetCurrentBuildStep());
+    const auto* Step = Preview ? FindFProperty<FEnumProperty>(Preview->GetClass(), TEXT("mBuildableHologramBuildStep")) : nullptr;
+    return Step ? static_cast<int32>(Step->GetUnderlyingProperty()->GetSignedIntPropertyValue(
+        Step->ContainerPtrToValuePtr<void>(Preview))) : INDEX_NONE;
+}
+
+FStock InventoryStock(UFGInventoryComponent& Inventory)
+{
+    TArray<FInventoryStack> Stacks;
+    Inventory.GetInventoryStacks(Stacks);
+    FStock Stock;
+    for (const auto& Stack : Stacks)
+        if (Stack.HasItems()) Stock.FindOrAdd(Stack.Item.GetItemClass()) += Stack.NumItems;
+    return Stock;
+}
+
+struct FInterceptionCheck
+{
+    FString Target;
+    bool bBlock = false;
+    int32 Wait = 0;
+    int32 Age = 0;
+    int32 Click = 0;
+    int32 StepBefore = 0;
+    int32 FinalSteps = 0;
+    int32 Attempts = 0;
+    int32 ServerCalls = 0;
+    TSet<FString> ObjectsBefore;
+    bool bCancelTrial = false;
+    bool bAimAtEnd = false;
+    int32 CancelledObjects = 0;
+    FStock Cost;
+    FStock Before;
+    FStock DepotBefore;
+    FVector Origin = FVector::ZeroVector;
+    FVector BeltAim[2];
+    TSubclassOf<UFGRecipe> Recipe;
+    FString Blueprint;
+    TWeakObjectPtr<UFGBuildGunStateBuild> State;
+    const TCHAR* Edge = TEXT("idle");
+    FDelegateHandle PressHook, ReleaseHook, SecondaryHook, FoundationHook, BlueprintHook, BeltHook, ConstructHook, ServerHook;
+
+    ~FInterceptionCheck()
+    {
+        if (!ConstructHook.IsValid()) return;
+        UNSUBSCRIBE_METHOD(UFGBuildGunStateBuild::Server_ConstructHologram, ServerHook);
+        UNSUBSCRIBE_METHOD(UFGBuildGunStateBuild::InternalConstructHologram, ConstructHook);
+        UNSUBSCRIBE_UOBJECT_METHOD(AFGConveyorBeltHologram, DoMultiStepPlacement, BeltHook);
+        UNSUBSCRIBE_UOBJECT_METHOD(AFGBlueprintHologram, DoMultiStepPlacement, BlueprintHook);
+        UNSUBSCRIBE_UOBJECT_METHOD(AFGBuildableHologram, DoMultiStepPlacement, FoundationHook);
+        UNSUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, SecondaryFire_Implementation, SecondaryHook);
+        UNSUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFireRelease_Implementation, ReleaseHook);
+        UNSUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFire_Implementation, PressHook);
+    }
+
+    void Trace(const TCHAR* Event, UFGBuildGunStateBuild* Build) const
+    {
+        UE_LOG(LogSaveCheckBuildInterception, Display,
+            TEXT("click=%d trial=%s edge=%s event=%s frame=%llu authority=%d step=%d hologram=%s"), Click,
+            bCancelTrial ? TEXT("cancel") : TEXT("confirm"), Edge, Event, GFrameCounter, Build->HasAuthority(),
+            PlacementStep(Build->GetHologram()), *GetNameSafe(Build->GetHologram()));
+    }
+
+    void InstallHooks()
+    {
+        PressHook = SUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFire_Implementation,
+            [this](auto&, UFGBuildGunStateBuild* Build) { if (Build == State.Get()) Trace(TEXT("PrimaryFire"), Build); });
+        ReleaseHook = SUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFireRelease_Implementation,
+            [this](auto&, UFGBuildGunStateBuild* Build) { if (Build == State.Get()) Trace(TEXT("PrimaryFireRelease"), Build); });
+        SecondaryHook = SUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, SecondaryFire_Implementation,
+            [this](auto&, UFGBuildGunStateBuild* Build) { if (Build == State.Get()) Trace(TEXT("SecondaryFire"), Build); });
+        const auto TraceStep = [this](auto& Scope, auto* Preview, bool bRelease)
+        {
+            const auto* Build = State.Get();
+            if (!Build || Build->GetHologram() != Preview) return;
+            const int32 From = PlacementStep(Preview);
+            const bool bFinal = Scope(Preview, bRelease);
+            if (bFinal)
+            {
+                ++FinalSteps;
+                if (bBlock) Scope.Override(false);
+            }
+            UE_LOG(LogSaveCheckBuildInterception, Display,
+                TEXT("click=%d trial=%s edge=%s event=DoMultiStepPlacement from_release=%d step_before=%d step_after=%d final=%d blocked=%d"),
+                Click, bCancelTrial ? TEXT("cancel") : TEXT("confirm"), Edge, bRelease, From, PlacementStep(Preview), bFinal, bBlock && bFinal);
+        };
+        const auto TraceFoundation = [this, TraceStep](auto& Scope, AFGBuildableHologram* Preview, bool bRelease)
+        { if (Target == TEXT("foundation")) TraceStep(Scope, Preview, bRelease); };
+        FoundationHook = SUBSCRIBE_UOBJECT_METHOD(AFGBuildableHologram, DoMultiStepPlacement, TraceFoundation);
+        BlueprintHook = SUBSCRIBE_UOBJECT_METHOD(AFGBlueprintHologram, DoMultiStepPlacement, TraceStep);
+        BeltHook = SUBSCRIBE_UOBJECT_METHOD(AFGConveyorBeltHologram, DoMultiStepPlacement, TraceStep);
+        ConstructHook = SUBSCRIBE_METHOD(UFGBuildGunStateBuild::InternalConstructHologram,
+            [this](auto&, UFGBuildGunStateBuild* Build, FNetConstructionID)
+            {
+                if (Build != State.Get()) return;
+                ++Attempts;
+                Trace(TEXT("InternalConstructHologram"), Build);
+            });
+        ServerHook = SUBSCRIBE_METHOD(UFGBuildGunStateBuild::Server_ConstructHologram,
+            [this](auto&, UFGBuildGunStateBuild* Build, FNetConstructionID, FConstructHologramMessage)
+            {
+                if (Build != State.Get()) return;
+                ++ServerCalls;
+                Trace(TEXT("Server_ConstructHologram"), Build);
+            });
+    }
+
+    AFGBuildable* SpawnFixture(UWorld& World, TSubclassOf<AFGBuildable> Class, TSubclassOf<UFGRecipe> BuiltWith, const FTransform& Pose)
+    {
+        auto* Actor = World.SpawnActorDeferred<AFGBuildable>(Class, Pose, nullptr, nullptr,
+            ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+        if (Actor)
+        {
+            Actor->SetBuiltWithRecipe(BuiltWith);
+            Actor->FinishSpawning(Pose);
+        }
+        return Actor;
+    }
+
+    bool PrepareBeltPorts(UWorld& World)
+    {
+        const auto Storage = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_StorageContainerMk1.Recipe_StorageContainerMk1_C"));
+        if (!Storage) return false;
+        const auto Products = UFGRecipe::GetProducts(Storage);
+        if (Products.Num() != 1) return false;
+        const auto StorageClass = UFGBuildingDescriptor::GetBuildableClass(Products[0].ItemClass.Get());
+        if (!StorageClass) return false;
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            const FVector Inward(Index == 0 ? 1 : -1, 0, 0);
+            auto* Container = SpawnFixture(World, StorageClass, Storage, FTransform(Origin - Inward * 1300 + FVector(0, 0, 51)));
+            if (!Container) return false;
+            const auto Direction = Index == 0 ? EFactoryConnectionDirection::FCD_OUTPUT : EFactoryConnectionDirection::FCD_INPUT;
+            const TInlineComponentArray<UFGFactoryConnectionComponent*> Ports(Container);
+            auto* const* Match = Ports.FindByPredicate([Direction](const auto* Port)
+                { return Port->GetDirection() == Direction && !Port->IsConnected(); });
+            if (!Match) return false;
+            BeltAim[Index] = (*Match)->GetConnectorLocation() - Inward * 10;
+            UE_LOG(LogSaveCheckBuildInterception, Display, TEXT("belt_port=%d aim=%s normal=%s"),
+                Index, *BeltAim[Index].ToString(), *(*Match)->GetConnectorNormal().ToString());
+        }
+        return true;
+    }
+
+    bool Prepare(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character, bool bTrace = true)
+    {
+        if (World.GetNetMode() != NM_Standalone || !Player.IsLocalController() || !Character.HasAuthority()) return false;
+        auto* Session = UFGSaveSession::Get(&World);
+        auto* GameState = World.GetGameState<AFGGameState>();
+        auto* PlayerState = Character.GetPlayerState<AFGPlayerState>();
+        auto* Recipes = AFGRecipeManager::Get(&World);
+        if (!Session || !GameState || !PlayerState || !Recipes) return false;
+        Session->SetAutoSaveEnabled(false);
+        GameState->SetCheatNoCost(false);
+        PlayerState->SetTakeFromInventoryBeforeCentralStorage(true);
+        if (PlayerState->GetPlayerRules().NoBuildCost)
+        {
+            UFunction* SetNoBuildCost = PlayerState->FindFunction(TEXT("Server_SetNoBuildCost"));
+            bool bNoBuildCost = false;
+            if (SetNoBuildCost) PlayerState->ProcessEvent(SetNoBuildCost, &bNoBuildCost);
+        }
+        if (Character.GetInventory()->GetNoBuildCost()) return false;
+
+        const auto Foundation = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Foundations/Recipe_Foundation_8x1_01.Recipe_Foundation_8x1_01_C"));
+        if (!Foundation) return false;
+        const auto Products = UFGRecipe::GetProducts(Foundation);
+        if (Products.Num() != 1) return false;
+        const auto FoundationClass = UFGBuildingDescriptor::GetBuildableClass(Products[0].ItemClass.Get());
+        if (!FoundationClass) return false;
+        Origin = Character.GetActorLocation() + FVector(0, 0, 6200);
+        for (int32 X = -2; X <= 2; ++X)
+        {
+            for (int32 Y = -2; Y <= 2; ++Y)
+            {
+                const FTransform Pose(Origin + FVector(X * 800, Y * 800, 0));
+                if (!SpawnFixture(World, FoundationClass, Foundation, Pose)) return false;
+            }
+        }
+        Character.GetCharacterMovement()->SetMovementMode(MOVE_Flying);
+        if (!Character.TeleportTo(Origin + FVector(0, -1450, 550), FRotator::ZeroRotator)) return false;
+        Player.SetViewTarget(&Character);
+        Recipe = Foundation;
+        if (Target == TEXT("belt"))
+        {
+            Recipe = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_ConveyorBeltMk1.Recipe_ConveyorBeltMk1_C"));
+            if (!PrepareBeltPorts(World)) return false;
+        }
+        if (!Recipe) return false;
+        Recipes->AddAvailableRecipe(Recipe);
+        if (Target == TEXT("blueprint"))
+        {
+            TArray<UFGBlueprintDescriptor*> Blueprints;
+            AFGBlueprintSubsystem::GetBlueprintDescriptors(Blueprints, &World);
+            if (Blueprints.Num() != 1 || !Blueprints[0]) return false;
+            Blueprint = Blueprints[0]->GetBlueprintNameAsString();
+        }
+        bCancelTrial = Target == TEXT("belt");
+        if (!bTrace) return true;
+        InstallHooks();
+        const auto Mod = IPluginManager::Get().FindPlugin(TEXT("ShadowArchitect"));
+        UE_LOG(LogSaveCheckBuildInterception, Display, TEXT("target=%s block=%d mode=standalone session=%s mod=%s enabled=%d blueprint=%s origin=%s"),
+            *Target, bBlock, *GameState->GetSessionName(), Mod ? *Mod->GetDescriptor().VersionName : TEXT("absent"),
+            Mod && Mod->IsEnabled(), *Blueprint, *Origin.ToString());
+        return true;
+    }
+
+    static void Key(APlayerController& Player, FKey Input, EInputEvent Event)
+    {
+        auto* Viewport = GEngine->GameViewport ? GEngine->GameViewport->Viewport : nullptr;
+        Player.InputKey(FInputKeyEventArgs(Viewport, FInputDeviceId::CreateFromInternalId(0), Input, Event, FPlatformTime::Cycles64()));
+    }
+
+    TSet<FString> BuildablePositions(UWorld& World) const
+    {
+        const FVector Extent(2200, 2200, 1600);
+        const FBox Bounds(Origin - Extent, Origin + Extent);
+        TSet<FString> Positions;
+        const auto Add = [&Bounds, &Positions](const UClass* Type, const FVector& Location)
+        {
+            if (Bounds.IsInsideOrOn(Location))
+                Positions.Add(FString::Printf(TEXT("%s@%s"), *GetNameSafe(Type), *FIntVector(FMath::RoundToInt(Location.X),
+                    FMath::RoundToInt(Location.Y), FMath::RoundToInt(Location.Z)).ToString()));
+        };
+        for (TActorIterator<AFGBuildable> It(&World); It; ++It)
+            Add(It->GetClass(), It->GetActorLocation());
+        if (auto* Lightweights = AFGLightweightBuildableSubsystem::Get(&World))
+            for (const auto& Entry : Lightweights->GetAllLightweightBuildableInstances())
+                for (const auto& Data : Entry.Value)
+                    if (Data.IsValid()) Add(Entry.Key.Get(), Data.Transform.GetLocation());
+        return Positions;
+    }
+
+    bool Finish(bool bPass, const TCHAR* Reason) const
+    {
+        UE_LOG(LogSaveCheckBuildInterception, Display, TEXT("target=%s block=%d pass=%d result=%s"), *Target, bBlock, bPass, Reason);
+        FPlatformMisc::RequestExit(false);
+        return false;
+    }
+
+    bool TickWorld(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character)
+    {
+        if (++Age == 1 && Click == 0 && !Prepare(World, Player, Character)) return Finish(false, TEXT("fixture"));
+        const FVector Aim = Target == TEXT("belt") ? BeltAim[bAimAtEnd ? 1 : 0] : Origin + FVector(0, 0, 50);
+        Player.SetControlRotation((Aim - Character.GetPawnViewLocation()).Rotation());
+        auto* Gun = Character.GetBuildGun();
+        auto* Build = Gun && Gun->IsEquipped() ? Cast<UFGBuildGunStateBuild>(Gun->GetCurrentState()) : nullptr;
+        auto* Preview = Build ? Build->GetHologram() : nullptr;
+        auto& Inventory = *Character.GetInventory();
+        auto* Depot = AFGCentralStorageSubsystem::Get(&World);
+        if (Age == 4 && Click == 0)
+        {
+            if (Blueprint.IsEmpty()) Character.HotKeyRecipe(Recipe);
+            else Character.HotKeyBlueprint(Blueprint);
+        }
+        if (Age == 12)
+        {
+            const bool bExpected = Target == TEXT("foundation") ? Cast<AFGFoundationHologram>(Preview) != nullptr
+                : Target == TEXT("belt") ? Cast<AFGConveyorBeltHologram>(Preview) != nullptr : Cast<AFGBlueprintHologram>(Preview) != nullptr;
+            if (!bExpected || Preview->IsHidden()) return Finish(false, TEXT("expected visible preview"));
+            State = Build;
+            Cost.Reset();
+            DepotBefore.Reset();
+            for (const auto& Item : Preview->GetCost(true))
+                if (Item.ItemClass && Item.Amount > 0) Cost.FindOrAdd(Item.ItemClass) += Item.Amount;
+            for (const auto& Item : Cost)
+            {
+                const int32 Extra = Item.Value * 3 - Inventory.GetNumItems(Item.Key);
+                if (Extra > 0 && Inventory.AddStack(FInventoryStack(Extra, Item.Key)) != Extra)
+                    return Finish(false, TEXT("cannot stock fixture"));
+                DepotBefore.Add(Item.Key, Depot ? Depot->GetNumItemsFromCentralStorage(Item.Key) : 0);
+            }
+        }
+        if (Age == 17)
+        {
+            if (State.Get() != Build || !Preview || !Preview->CanTakeNextBuildStep())
+            {
+                if (Preview)
+                {
+                    TArray<TSubclassOf<UFGConstructDisqualifier>> Reasons;
+                    Preview->GetConstructDisqualifiers(Reasons);
+                    for (const auto& Reason : Reasons)
+                        UE_LOG(LogSaveCheckBuildInterception, Display, TEXT("invalid_step=%d reason=%s"),
+                            PlacementStep(Preview), *GetNameSafe(Reason.Get()));
+                }
+                return Finish(false, TEXT("invalid build step"));
+            }
+            Before = InventoryStock(Inventory);
+            ObjectsBefore = BuildablePositions(World);
+            StepBefore = PlacementStep(Preview);
+            CancelledObjects = 0;
+            FinalSteps = 0;
+            Attempts = 0;
+            ServerCalls = 0;
+            Edge = TEXT("press");
+            Trace(TEXT("LMB"), State.Get());
+            Key(Player, EKeys::LeftMouseButton, IE_Pressed);
+        }
+        if (Age == (Target == TEXT("belt") ? 22 : 18))
+        {
+            Edge = TEXT("release");
+            if (auto* Current = State.Get()) Trace(TEXT("LMB"), Current);
+            Key(Player, EKeys::LeftMouseButton, IE_Released);
+        }
+        if (Age == 26 && bCancelTrial)
+        {
+            if (!Preview || PlacementStep(Preview) <= 0 || Attempts || ServerCalls)
+                return Finish(false, TEXT("first belt click must advance without constructing"));
+            CancelledObjects = BuildablePositions(World).Difference(ObjectsBefore).Num();
+            Edge = TEXT("cancel-press");
+            Trace(TEXT("RMB"), Build);
+            Key(Player, EKeys::RightMouseButton, IE_Pressed);
+        }
+        if (Age == 27 && bCancelTrial)
+        {
+            Edge = TEXT("cancel-release");
+            Key(Player, EKeys::RightMouseButton, IE_Released);
+        }
+        if (Age < 31) return true;
+
+        const auto Positions = BuildablePositions(World);
+        const auto Added = Positions.Difference(ObjectsBefore);
+        const auto Removed = ObjectsBefore.Difference(Positions);
+        const int32 Objects = Added.Num() - Removed.Num();
+        const bool bObjectsSame = Added.IsEmpty() && Removed.IsEmpty();
+        for (const auto& Position : Added)
+            UE_LOG(LogSaveCheckBuildInterception, Display, TEXT("click=%d real_buildable_added=%s"), Click, *Position);
+        for (const auto& Position : Removed)
+            UE_LOG(LogSaveCheckBuildInterception, Display, TEXT("click=%d real_buildable_removed=%s"), Click, *Position);
+        const FStock After = InventoryStock(Inventory);
+        int32 Spent = 0;
+        bool bDepotSame = true;
+        for (const auto& Item : Cost)
+        {
+            const int32 Delta = After.FindRef(Item.Key) - Before.FindRef(Item.Key);
+            const int32 DepotDelta = (Depot ? Depot->GetNumItemsFromCentralStorage(Item.Key) : 0) - DepotBefore.FindRef(Item.Key);
+            UE_LOG(LogSaveCheckBuildInterception, Display, TEXT("click=%d trial=%s material=%s preview_cost=%d inventory_delta=%d depot_delta=%d"),
+                Click, bCancelTrial ? TEXT("cancel") : TEXT("confirm"), *GetNameSafe(Item.Key.Get()), Item.Value, Delta, DepotDelta);
+            Spent -= Delta + DepotDelta;
+            bDepotSame &= DepotDelta == 0;
+        }
+        const bool bStockSame = bDepotSame && Before.OrderIndependentCompareEqual(After);
+        UE_LOG(LogSaveCheckBuildInterception, Display,
+            TEXT("click=%d trial=%s event=settled step=%d final_steps=%d attempts=%d server_calls=%d objects_delta=%d stock_same=%d spent=%d cancelled_objects_delta=%d"),
+            Click, bCancelTrial ? TEXT("cancel") : TEXT("confirm"), PlacementStep(Preview), FinalSteps, Attempts, ServerCalls, Objects, bStockSame, Spent, CancelledObjects);
+        if (bCancelTrial)
+        {
+            if (FinalSteps || Attempts || ServerCalls || CancelledObjects || !bObjectsSame || !bStockSame || (Preview && PlacementStep(Preview) != 0))
+                return Finish(false, TEXT("belt cancellation"));
+            bCancelTrial = false;
+            // RMB resets the belt and keeps it selected.
+            Age = 5;
+            return true;
+        }
+        if (Target == TEXT("belt") && FinalSteps == 0)
+        {
+            const int32 StepAfter = PlacementStep(Preview);
+            if (Click >= 3 || Attempts || ServerCalls || !bObjectsSame || !bStockSame || StepAfter <= StepBefore)
+                return Finish(false, TEXT("intermediate belt click"));
+            bAimAtEnd = StepAfter >= static_cast<int32>(ESplineHologramBuildStep::SHBS_PlacePoleOrSnapEnding);
+            ++Click;
+            Age = 0;
+            return true;
+        }
+        const bool bPass = FinalSteps == 1 && (bBlock ? Attempts == 0 && ServerCalls == 0 && bObjectsSame && bStockSame && !Cost.IsEmpty()
+            : Attempts == 1 && ServerCalls == 1 && Objects > 0 && Spent > 0);
+        return Finish(bPass, TEXT("final click"));
+    }
+
+    bool Tick()
+    {
+        if (GEngine)
+            for (const auto& Context : GEngine->GetWorldContexts())
+            {
+                auto* World = Context.World();
+                if (!World || !World->IsGameWorld() || !World->HasBegunPlay() || !World->GetMapName().Contains(TEXT("Persistent_Level"))) continue;
+                auto* Player = World->GetFirstPlayerController();
+                auto* Character = Player ? Cast<AFGCharacterPlayer>(Player->GetPawn()) : nullptr;
+                if (Character && Character->GetInventory() && Player->PlayerInput) return TickWorld(*World, *Player, *Character);
+            }
+        return ++Wait < 500 || Finish(false, TEXT("world timeout"));
+    }
+};
+
+const FName PlanningMapping(TEXT("ShadowArchitect.PlanningMode"));
+const TCHAR UnsupportedPlanningText[] = TEXT("Planning mode places Blueprints only. Turn it off to build.");
+
+FString FindPlanningIndicator(SWidget& Widget)
+{
+    if (!Widget.GetVisibility().IsVisible()) return {};
+    if (Widget.GetTag() == PlanningMapping && Widget.GetType() == TEXT("STextBlock"))
+        return static_cast<STextBlock&>(Widget).GetText().ToString();
+    if (auto* Children = Widget.GetChildren())
+        for (int32 Index = 0; Index < Children->Num(); ++Index)
+        {
+            FString Text = FindPlanningIndicator(Children->GetChildAt(Index).Get());
+            if (!Text.IsEmpty()) return Text;
+        }
+    return {};
+}
+
+FString PlanningIndicator()
+{
+    const auto Viewport = GEngine->GameViewport ? GEngine->GameViewport->GetGameViewportWidget() : nullptr;
+    const auto Window = Viewport && FSlateApplication::IsInitialized()
+        ? FSlateApplication::Get().FindWidgetWindow(Viewport.ToSharedRef()) : nullptr;
+    return Window ? FindPlanningIndicator(*Window) : FString();
+}
+
+AActor* PlanningProjection(UWorld& World, const FTransform& Pose)
+{
+    auto* Class = FindObject<UClass>(nullptr, TEXT("/Script/ShadowArchitect.ShadowProjection"));
+    if (Class)
+        for (TActorIterator<AActor> It(&World, Class); It; ++It)
+            if (It->GetActorTransform().Equals(Pose, 0.1)) return *It;
+    return nullptr;
+}
+
+enum class EPlanningView { Ghost, Wireframe, Footprint };
+
+bool CheckPlanningProjection(UWorld& World, const FTransform& Pose, EPlanningView Mode)
+{
+    auto* View = PlanningProjection(World, Pose);
+    const auto* Settings = UFGFactorySettings::Get();
+    if (!View || !Settings) return false;
+    const TInlineComponentArray<UStaticMeshComponent*> Meshes(View);
+    int32 Inputs = 0, Outputs = 0, Flow = 0, Wireframe = 0, Ghost = 0;
+    for (const auto* Mesh : Meshes)
+    {
+        if (!Mesh->IsRegistered() || !Mesh->IsVisible()) continue;
+        const auto* Material = Mesh->GetMaterial(0);
+        if (Mesh->ComponentHasTag(TEXT("ShadowArchitect.ConveyorPort")))
+        {
+            Inputs += Material && Material == Settings->mDefaultInputConnectionMaterial.Get();
+            Outputs += Material && Material == Settings->mDefaultOutputConnectionMaterial.Get();
+        }
+        else if (Mesh->ComponentHasTag(TEXT("ShadowArchitect.ConveyorFlow")))
+            Flow += IsValid(Material) && IsValid(Mesh->GetStaticMesh());
+        else
+        {
+            const FString MaterialName = GetNameSafe(Material);
+            Wireframe += MaterialName.Contains(TEXT("ShadowWireframe")) || MaterialName.Contains(TEXT("ShadowBoxEdges"));
+            Ghost += MaterialName == TEXT("Hologram_Blue_Inst");
+        }
+    }
+    UE_LOG(LogSaveCheckPlanningMode, Display, TEXT("wireframe=%d ghost=%d stock_input_material=%s input_meshes=%d stock_output_material=%s output_meshes=%d flow_arrows=%d"),
+        Wireframe, Ghost, *GetNameSafe(Settings->mDefaultInputConnectionMaterial.Get()), Inputs,
+        *GetNameSafe(Settings->mDefaultOutputConnectionMaterial.Get()), Outputs, Flow);
+    const bool bView = Mode == EPlanningView::Wireframe ? Wireframe > 0
+        : Mode == EPlanningView::Footprint ? Ghost == 1 : Ghost > 1;
+    return bView && Inputs == 2 && Outputs == 6 && Flow >= 2
+        && Settings->mDefaultInputConnectionMaterial != Settings->mDefaultOutputConnectionMaterial;
+}
+
+int32 CountPlanningRefusals(UWorld& World)
+{
+    TArray<FChatMessageStruct> Messages;
+    if (auto* Chat = AFGChatManager::Get(&World)) Chat->GetReceivedChatMessages(Messages);
+    return Algo::CountIf(Messages, [](const FChatMessageStruct& Message)
+        { return Message.MessageText.BuildSourceString() == UnsupportedPlanningText; });
+}
+
+struct FPlanningModeCheck
+{
+    enum class EStep { Ready, OneOff, Enable, DeleteSeed, Foundation, Storage, Blueprint, Ghost, Wireframe, Disable, Footprint,
+        NativeFoundation, Rebind, OldKey, NewOn, NewOff };
+
+    FString Frames;
+    bool bRestart = false;
+    FInterceptionCheck Fixture;
+    EStep Step = EStep::Ready;
+    int32 Age = 0;
+    int32 Wait = 0;
+    int32 PreviousRefusals = 0;
+    int32 PreviousPlans = 0;
+    FTransform Pose;
+    FStock Before, Cost, DepotBefore;
+    TSet<FString> ObjectsBefore;
+    TSubclassOf<UFGRecipe> StorageRecipe;
+
+    bool Finish(bool bPass, const TCHAR* Reason) const
+    {
+        UE_LOG(LogSaveCheckPlanningMode, Display, TEXT("pass=%d restart=%d step=%d result=%s"), bPass, bRestart, int32(Step), Reason);
+        FPlatformMisc::RequestExit(false);
+        return false;
+    }
+
+    bool Next(EStep NewStep) { Step = NewStep; Age = 0; return true; }
+
+    static bool MappingIs(APlayerController& Player, const FKey& Key)
+    {
+        FKey Actual;
+        TArray<FKey> Modifiers;
+        return UFGInputLibrary::GetCurrentMappingForAction(&Player, PlanningMapping, Actual, Modifiers)
+            && Actual == Key && Modifiers.IsEmpty();
+    }
+
+    static bool CheckHud(bool bEnabled)
+    {
+        const FString Text = PlanningIndicator();
+        UE_LOG(LogSaveCheckPlanningMode, Display, TEXT("hud_expected=%d hud_text=%s"), bEnabled, *Text);
+        return bEnabled == !Text.IsEmpty();
+    }
+
+    void Send(APlayerController& Player, const FKey& Key, int32 FirstAge, bool bCtrlShift = false) const
+    {
+        if (Age == FirstAge)
+        {
+            if (bCtrlShift)
+            {
+                Fixture.Key(Player, EKeys::LeftControl, IE_Pressed);
+                Fixture.Key(Player, EKeys::LeftShift, IE_Pressed);
+            }
+            Fixture.Key(Player, Key, IE_Pressed);
+        }
+        if (Age == FirstAge + 1)
+        {
+            Fixture.Key(Player, Key, IE_Released);
+            if (bCtrlShift)
+            {
+                Fixture.Key(Player, EKeys::LeftShift, IE_Released);
+                Fixture.Key(Player, EKeys::LeftControl, IE_Released);
+            }
+        }
+    }
+
+    bool CheckFrame(const TCHAR* Name) const
+    {
+        const FString Path = FPaths::Combine(Frames, FString(Name) + TEXT(".png"));
+        if (Age == 7) FScreenshotRequest::RequestScreenshot(Path, true, false);
+        return Age > 7 && IFileManager::Get().FileSize(*Path) > 0;
+    }
+
+    bool TickWorld(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character)
+    {
+        if (++Age > 140) return Finish(false, TEXT("step timeout"));
+        if (Step == EStep::Ready)
+        {
+            if (Age < 35 || !MappingIs(Player, bRestart ? EKeys::F2 : EKeys::F8)) return true;
+            if (!CheckHud(false)) return Finish(false, TEXT("mode must start disabled"));
+            if (bRestart) return Next(EStep::OldKey);
+            Fixture.Target = TEXT("blueprint");
+            if (!Fixture.Prepare(World, Player, Character, false)) return Finish(false, TEXT("world fixture"));
+            StorageRecipe = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_StorageContainerMk1.Recipe_StorageContainerMk1_C"));
+            if (!StorageRecipe || !IFileManager::Get().MakeDirectory(*Frames, true)) return Finish(false, TEXT("storage recipe or frames directory"));
+            AFGRecipeManager::Get(&World)->AddAvailableRecipe(StorageRecipe);
+            return Next(EStep::OneOff);
+        }
+        if (Step == EStep::Enable || Step == EStep::Disable || Step == EStep::OldKey || Step == EStep::NewOn || Step == EStep::NewOff)
+        {
+            const bool bNewKey = Step == EStep::NewOn || Step == EStep::NewOff;
+            Send(Player, bNewKey ? EKeys::F2 : EKeys::F8, 1);
+            if (Age < 6) return true;
+            if (!CheckHud(Step == EStep::Enable || Step == EStep::NewOn)) return Finish(false, TEXT("keyboard toggle"));
+            if (Step == EStep::OldKey) return Next(EStep::NewOn);
+            if (Step == EStep::NewOn) return Next(EStep::NewOff);
+            if (Step == EStep::NewOff) return Finish(true, TEXT("restart mapping and indicator"));
+            if (!CheckPlanningProjection(World, Pose, Step == EStep::Disable ? EPlanningView::Wireframe : EPlanningView::Ghost))
+                return Finish(false, TEXT("view changed during toggle"));
+            return Next(Step == EStep::Enable ? EStep::DeleteSeed : EStep::Footprint);
+        }
+        if (Step == EStep::DeleteSeed)
+        {
+            Send(Player, EKeys::K, 1, true);
+            if (Age < 6) return true;
+            if (PlanningProjection(World, Pose)) return Finish(false, TEXT("one-off plan still overlaps visual fixture"));
+            return Next(EStep::Foundation);
+        }
+        if (Step == EStep::Ghost || Step == EStep::Wireframe || Step == EStep::Footprint)
+        {
+            if (Step == EStep::Ghost && Age == 1)
+            {
+                Character.UnequipBuildGun();
+                if (!Character.TeleportTo(Pose.GetLocation() + FVector(650, -920, 1680), FRotator::ZeroRotator))
+                    return Finish(false, TEXT("frame pose"));
+            }
+            Player.SetControlRotation((Pose.GetLocation() + FVector(0, 0, 220) - Character.GetPawnViewLocation()).Rotation());
+            const auto Mode = Step == EStep::Ghost ? EPlanningView::Ghost
+                : Step == EStep::Wireframe ? EPlanningView::Wireframe : EPlanningView::Footprint;
+            if (Mode != EPlanningView::Ghost) Send(Player, EKeys::G, 1, true);
+            if (Age == 6 && (!CheckHud(Mode != EPlanningView::Footprint) || !CheckPlanningProjection(World, Pose, Mode)))
+                return Finish(false, TEXT("conveyor indicators or view"));
+            const TCHAR* Frame = Mode == EPlanningView::Ghost ? TEXT("Planning-Ghost")
+                : Mode == EPlanningView::Wireframe ? TEXT("Planning-Wireframe") : TEXT("Planning-Footprint");
+            if (!CheckFrame(Frame)) return true;
+            if (Mode != EPlanningView::Footprint) return Next(Mode == EPlanningView::Ghost ? EStep::Wireframe : EStep::Disable);
+            if (!Character.TeleportTo(Fixture.Origin + FVector(0, -1450, 550), FRotator::ZeroRotator))
+                return Finish(false, TEXT("return to build pose"));
+            return Next(EStep::NativeFoundation);
+        }
+        if (Step == EStep::Rebind)
+        {
+            FString UserDir;
+            const auto* Branch = GConfig->FindBranch(FName(*GGameUserSettingsIni), GGameUserSettingsIni);
+            auto* Settings = UFGGameUserSettings::GetFGGameUserSettings();
+            if (!Settings || !FParse::Value(FCommandLine::Get(), TEXT("UserDir="), UserDir) || UserDir.IsEmpty()
+                || !Branch || !FPaths::IsUnderDirectory(Branch->IniPath, FPaths::ProjectUserDir()))
+                return Finish(false, TEXT("write test requires separate UserDir"));
+            UFGInputLibrary::RebindEnhancedKeyMapping(&Player, PlanningMapping, EKeys::F2, {});
+            Settings->SaveSettings();
+            UE_LOG(LogSaveCheckPlanningMode, Display, TEXT("rebind_api=1 old=F8 new=F2"));
+            return Finish(MappingIs(Player, EKeys::F2), TEXT("saved mapping"));
+        }
+
+        const bool bBlueprint = Step == EStep::Blueprint || Step == EStep::OneOff;
+        const bool bBlocked = Step == EStep::Foundation || Step == EStep::Storage;
+        const bool bNative = Step == EStep::NativeFoundation;
+        const auto Recipe = Step == EStep::Storage ? StorageRecipe : Fixture.Recipe;
+        const FVector Aim = Fixture.Origin + FVector(Step == EStep::Blueprint ? 800 : 0, 0, 50);
+        Player.SetControlRotation((Aim - Character.GetPawnViewLocation()).Rotation());
+        if (Age == 1)
+        {
+            if (bBlueprint) Character.HotKeyBlueprint(Fixture.Blueprint);
+            else Character.HotKeyRecipe(Recipe);
+            return true;
+        }
+        if (Age < 12) return true;
+        auto& Inventory = *Character.GetInventory();
+        auto* Depot = AFGCentralStorageSubsystem::Get(&World);
+        TArray<FRoofStackPlan> Plans;
+        if (Age == 12)
+        {
+            auto* Gun = Character.GetBuildGun();
+            auto* Build = Gun && Gun->IsEquipped() ? Cast<UFGBuildGunStateBuild>(Gun->GetCurrentState()) : nullptr;
+            auto* Preview = Build ? Build->GetHologram() : nullptr;
+            if (!Preview || Preview->IsHidden() || (Cast<AFGBlueprintHologram>(Preview) != nullptr) != bBlueprint
+                || (!bBlueprint && Preview->GetRecipe() != Recipe)) return Finish(false, TEXT("expected recipe preview"));
+            Cost.Reset();
+            DepotBefore.Reset();
+            for (const auto& Item : Preview->GetCost(true))
+                if (Item.ItemClass && Item.Amount > 0) Cost.FindOrAdd(Item.ItemClass) += Item.Amount;
+            if (Cost.IsEmpty()) return Finish(false, TEXT("expected native cost"));
+            for (const auto& Item : Cost)
+            {
+                const int32 Extra = Item.Value * 3 - Inventory.GetNumItems(Item.Key);
+                if (Extra > 0 && Inventory.AddStack(FInventoryStack(Extra, Item.Key)) != Extra)
+                    return Finish(false, TEXT("cannot stock fixture"));
+                DepotBefore.Add(Item.Key, Depot ? Depot->GetNumItemsFromCentralStorage(Item.Key) : 0);
+            }
+            Before = InventoryStock(Inventory);
+            ObjectsBefore = Fixture.BuildablePositions(World);
+            if (!ReadRoofStackPlans(World, Plans)) return Finish(false, TEXT("plan records unavailable"));
+            PreviousPlans = Plans.Num();
+            PreviousRefusals = CountPlanningRefusals(World);
+        }
+        Send(Player, Step == EStep::OneOff ? EKeys::F7 : EKeys::LeftMouseButton, 16);
+        if (Age < 30) return true;
+
+        if (!ReadRoofStackPlans(World, Plans)) return Finish(false, TEXT("plan records unavailable"));
+        const auto Added = Fixture.BuildablePositions(World).Difference(ObjectsBefore);
+        const FStock After = InventoryStock(Inventory);
+        bool bExpectedCost = true;
+        for (const auto& Item : Cost)
+        {
+            const int32 InventoryDelta = After.FindRef(Item.Key) - Before.FindRef(Item.Key);
+            const int32 DepotDelta = (Depot ? Depot->GetNumItemsFromCentralStorage(Item.Key) : 0) - DepotBefore.FindRef(Item.Key);
+            bExpectedCost &= DepotDelta == 0 && InventoryDelta == (bNative ? -Item.Value : 0);
+            UE_LOG(LogSaveCheckPlanningMode, Display, TEXT("step=%d item=%s price=%d inventory_delta=%d depot_delta=%d"),
+                int32(Step), *GetNameSafe(Item.Key.Get()), Item.Value, InventoryDelta, DepotDelta);
+        }
+        const int32 PlansDelta = Plans.Num() - PreviousPlans;
+        const int32 Refusals = CountPlanningRefusals(World) - PreviousRefusals;
+        UE_LOG(LogSaveCheckPlanningMode, Display, TEXT("step=%d new_objects=%d plans_delta=%d refusal_delta=%d"),
+            int32(Step), Added.Num(), PlansDelta, Refusals);
+        if (!bExpectedCost || Added.Num() != (bNative ? 1 : 0) || PlansDelta != (bBlueprint ? 1 : 0)
+            || (!bNative && !Before.OrderIndependentCompareEqual(After)) || (bBlocked && Refusals != 1))
+            return Finish(false, TEXT("construction, placement or refusal outcome"));
+        if (bBlueprint) Pose = Plans.Last().Anchor;
+        switch (Step)
+        {
+        case EStep::OneOff: return Next(EStep::Enable);
+        case EStep::Foundation: return Next(EStep::Storage);
+        case EStep::Storage: return Next(EStep::Blueprint);
+        case EStep::Blueprint: return Next(EStep::Ghost);
+        default: return Next(EStep::Rebind);
+        }
+    }
+
+    bool Tick()
+    {
+        if (GEngine)
+            for (const auto& Context : GEngine->GetWorldContexts())
+            {
+                auto* World = Context.World();
+                if (!World || !World->IsGameWorld() || !World->HasBegunPlay() || !World->GetMapName().Contains(TEXT("Persistent_Level"))) continue;
+                auto* Player = World->GetFirstPlayerController();
+                auto* Character = Player ? Cast<AFGCharacterPlayer>(Player->GetPawn()) : nullptr;
+                auto* Session = UFGSaveSession::Get(World);
+                if (!Character || !Character->GetInventory() || !Player->PlayerInput || !Session) continue;
+                if (Step == EStep::Ready && Age == 0) Session->SetAutoSaveEnabled(false);
+                return TickWorld(*World, *Player, *Character);
+            }
+        return ++Wait < 500 || Finish(false, TEXT("world timeout"));
+    }
+};
+
+struct FPlanningPipeCheck
+{
+    FString Frames;
+    bool bSeed = false;
+    int32 Age = 0;
+    int32 Wait = 0;
+    int32 PlansBefore = 0;
+    FInterceptionCheck Fixture;
+    FTransform Pose;
+    static constexpr TCHAR BlueprintName[] = TEXT("SAQ_P02_Refinery");
+
+    bool Finish(bool bPass, const TCHAR* Result) const
+    {
+        UE_LOG(LogSaveCheckPlanningPipe, Display, TEXT("pass=%d seed=%d result=%s"), bPass, bSeed, Result);
+        FPlatformMisc::RequestExit(false);
+        return false;
+    }
+
+    bool Seed(UWorld& World, AFGCharacterPlayer& Character, AFGBlueprintSubsystem& Library, TSubclassOf<UFGRecipe> Recipe)
+    {
+        FString Path;
+        if (!FParse::Value(FCommandLine::Get(), TEXT("FGBlueprintDir="), Path) || Path.IsEmpty()) return Finish(false, TEXT("explicit fixture library required"));
+        Path = FPaths::ConvertRelativePathToFull(Path);
+        const FString Actual = FPaths::ConvertRelativePathToFull(Library.GetSessionBlueprintPath());
+        if (!FPaths::IsSamePath(Path, Actual) && !FPaths::IsUnderDirectory(Actual, Path))
+            return Finish(false, TEXT("fixture library directory mismatch"));
+        const FString BlueprintFile = Actual / (FString(BlueprintName) + TEXT(".sbp"));
+        const FString ConfigFile = Actual / (FString(BlueprintName) + TEXT(".sbpcfg"));
+        auto& Files = IFileManager::Get();
+        if (Files.FileExists(*BlueprintFile) || Files.FileExists(*ConfigFile)) return Finish(false, TEXT("fixture already exists"));
+        auto* Building = LoadClass<AFGBuildable>(nullptr, TEXT("/Game/FactoryGame/Buildable/Factory/OilRefinery/Build_OilRefinery.Build_OilRefinery_C"));
+        const FTransform Origin(Character.GetActorLocation() + FVector(0, 0, 6200));
+        auto* Refinery = Building ? Fixture.SpawnFixture(World, Building, Recipe, Origin) : nullptr;
+        if (!Refinery) return Finish(false, TEXT("spawn refinery"));
+
+        const TInlineComponentArray<UFGPipeConnectionComponentBase*> Ports(Refinery);
+        int32 Inputs = 0, Outputs = 0;
+        for (const auto* Port : Ports)
+        {
+            Inputs += Port->GetPipeConnectionType() == EPipeConnectionType::PCT_CONSUMER;
+            Outputs += Port->GetPipeConnectionType() == EPipeConnectionType::PCT_PRODUCER;
+        }
+        UE_LOG(LogSaveCheckPlanningPipe, Display, TEXT("fixture_refinery_inputs=%d fixture_refinery_outputs=%d directory=%s"),
+            Inputs, Outputs, *Actual);
+        if (!Inputs || !Outputs) return Finish(false, TEXT("expected typed refinery pipe ports"));
+
+        FBlueprintRecord Record;
+        Record.BlueprintName = BlueprintName;
+        Record.FilteredBlueprintName = BlueprintName;
+        Library.AssignCategoryAndSubcategoryToBlueprintRecord(Record);
+        const auto Header = Library.WriteBlueprintToArchive(Record, Origin, { Refinery }, FIntVector(4, 4, 4));
+        const bool bWritten = Header.IsValid() && Library.WriteBlueprintToDisk(Record) && Library.WriteBlueprintConfigToDisk(Record)
+            && Files.FileSize(*BlueprintFile) > 0 && Files.FileSize(*ConfigFile) > 0;
+        return Finish(bWritten, TEXT("write refinery Blueprint fixture"));
+    }
+
+    bool TickWorld(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character, AFGBlueprintSubsystem& Library)
+    {
+        if (++Age > 130) return Finish(false, TEXT("step timeout"));
+        if (Age < 35) return true;
+        if (Age == 35)
+        {
+            const auto Recipe = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_OilRefinery.Recipe_OilRefinery_C"));
+            if (!Recipe) return Finish(false, TEXT("refinery recipe"));
+            if (bSeed) return Seed(World, Character, Library, Recipe);
+            Fixture.Target = TEXT("blueprint");
+            if (!FPlanningModeCheck::MappingIs(Player, EKeys::F8) || !Fixture.Prepare(World, Player, Character, false)
+                || Fixture.Blueprint != BlueprintName || !IFileManager::Get().MakeDirectory(*Frames, true))
+                return Finish(false, TEXT("fixture library, binding or frame directory"));
+            AFGRecipeManager::Get(&World)->AddAvailableRecipe(Recipe);
+            Library.RefreshBlueprintRecipeRequirements();
+            TArray<FRoofStackPlan> Plans;
+            if (!ReadRoofStackPlans(World, Plans)) return Finish(false, TEXT("plan records"));
+            PlansBefore = Plans.Num();
+        }
+        if (Age < 70)
+            Player.SetControlRotation((Fixture.Origin + FVector(0, 0, 50) - Character.GetPawnViewLocation()).Rotation());
+        if (Age == 40) Fixture.Key(Player, EKeys::F8, IE_Pressed);
+        if (Age == 41) Fixture.Key(Player, EKeys::F8, IE_Released);
+        if (Age == 45) Character.HotKeyBlueprint(Fixture.Blueprint);
+        if (Age == 60) Fixture.Key(Player, EKeys::LeftMouseButton, IE_Pressed);
+        if (Age == 61) Fixture.Key(Player, EKeys::LeftMouseButton, IE_Released);
+        if (Age == 70)
+        {
+            TArray<FRoofStackPlan> Plans;
+            if (!ReadRoofStackPlans(World, Plans) || Plans.Num() != PlansBefore + 1 || Plans.Last().Name != BlueprintName)
+                return Finish(false, TEXT("refinery was not placed as a plan"));
+            Pose = Plans.Last().Anchor;
+            auto* Projection = PlanningProjection(World, Pose);
+            const auto* Settings = UFGFactorySettings::Get();
+            if (!Projection || !Settings) return Finish(false, TEXT("refinery projection or factory settings"));
+            const TInlineComponentArray<UStaticMeshComponent*> Meshes(Projection);
+            int32 Inputs = 0, Outputs = 0;
+            for (const auto* Mesh : Meshes)
+            {
+                if (!Mesh->ComponentHasTag(TEXT("ShadowArchitect.PipePort")) || !Mesh->IsRegistered() || !Mesh->IsVisible()) continue;
+                const auto* Material = Mesh->GetMaterial(0);
+                Inputs += Material && Material == Settings->mDefaultInputConnectionMaterial.Get();
+                Outputs += Material && Material == Settings->mDefaultOutputConnectionMaterial.Get();
+            }
+            UE_LOG(LogSaveCheckPlanningPipe, Display, TEXT("input_meshes=%d output_meshes=%d input_material=%s output_material=%s"),
+                Inputs, Outputs, *GetNameSafe(Settings->mDefaultInputConnectionMaterial.Get()), *GetNameSafe(Settings->mDefaultOutputConnectionMaterial.Get()));
+            if (Inputs == 0 || Outputs == 0 || Settings->mDefaultInputConnectionMaterial == Settings->mDefaultOutputConnectionMaterial)
+                return Finish(false, TEXT("typed pipe materials"));
+            Character.UnequipBuildGun();
+            if (!Character.TeleportTo(Pose.GetLocation() + FVector(1850, -2400, 1440), FRotator::ZeroRotator))
+                return Finish(false, TEXT("pipe frame pose"));
+        }
+        if (Age >= 70)
+        {
+            Player.SetControlRotation((Pose.GetLocation() + FVector(0, 0, 400) - Character.GetPawnViewLocation()).Rotation());
+            const FString Path = FPaths::Combine(Frames, TEXT("Planning-PipePorts.png"));
+            if (Age == 75) FScreenshotRequest::RequestScreenshot(Path, true, false);
+            if (Age > 75 && IFileManager::Get().FileSize(*Path) > 0) return Finish(true, TEXT("typed pipe materials"));
+        }
+        return true;
+    }
+
+    bool Tick()
+    {
+        if (GEngine)
+            for (const auto& Context : GEngine->GetWorldContexts())
+            {
+                auto* World = Context.World();
+                if (!World || !World->IsGameWorld() || !World->HasBegunPlay() || !World->GetMapName().Contains(TEXT("Persistent_Level"))) continue;
+                auto* Player = World->GetFirstPlayerController();
+                auto* Character = Player ? Cast<AFGCharacterPlayer>(Player->GetPawn()) : nullptr;
+                auto* Session = UFGSaveSession::Get(World);
+                auto* Library = AFGBlueprintSubsystem::Get(World);
+                if (!Character || !Character->GetInventory() || !Player->PlayerInput || !Session || !Library || World->GetNetMode() != NM_Standalone) continue;
+                if (Age == 0) Session->SetAutoSaveEnabled(false);
+                return TickWorld(*World, *Player, *Character, *Library);
+            }
+        return ++Wait < 500 || Finish(false, TEXT("world timeout"));
+    }
+};
+#endif
+}
+
+FTickerDelegate MakePlanningModeCheck(FString Frames, bool bRestart)
+{
+#if !WITH_EDITOR
+    const auto Check = MakeShared<FPlanningModeCheck>();
+    Check->Frames = MoveTemp(Frames);
+    Check->bRestart = bRestart;
+    return FTickerDelegate::CreateLambda([Check](float) { return Check->Tick(); });
+#else
+    return FTickerDelegate::CreateLambda([](float) { return false; });
+#endif
+}
+
+FTickerDelegate MakePlanningPipeCheck(FString Frames, bool bSeed)
+{
+#if !WITH_EDITOR
+    const auto Check = MakeShared<FPlanningPipeCheck>();
+    Check->Frames = MoveTemp(Frames);
+    Check->bSeed = bSeed;
+    return FTickerDelegate::CreateLambda([Check](float) { return Check->Tick(); });
+#else
+    return FTickerDelegate::CreateLambda([](float) { return false; });
+#endif
+}
+
+FTickerDelegate MakeBuildInterceptionCheck(FString Target, bool bIntercept)
+{
+#if !WITH_EDITOR
+    auto Check = MakeShared<FInterceptionCheck>();
+    Check->Target = MoveTemp(Target);
+    Check->bBlock = bIntercept;
+    return FTickerDelegate::CreateLambda([Check] (float) { return Check->Tick(); });
+#else
+    return FTickerDelegate::CreateLambda([] (float) { return false; });
+#endif
+}

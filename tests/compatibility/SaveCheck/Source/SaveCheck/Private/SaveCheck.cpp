@@ -16,12 +16,15 @@ DEFINE_LOG_CATEGORY_STATIC(LogSaveCheck, Log, All);
 
 FTickerDelegate MakeViewCheck(FString OutputDir, bool bCustomKeys);
 FTickerDelegate MakeBuildCheck(FString Mode);
+FTickerDelegate MakeBuildInterceptionCheck(FString Target, bool bIntercept);
+FTickerDelegate MakePlanningModeCheck(FString Frames, bool bRestart);
+FTickerDelegate MakePlanningPipeCheck(FString Frames, bool bSeed);
 FTickerDelegate MakeKeybindingCheck(FString Mode);
 FTickerDelegate MakeMenuCheck(FString OutputDir);
 FTickerDelegate MakeLocalizationCheck(FString Directory, TArray<FString> Languages, bool bKeepLanguage,
     bool bEngineLanguage, bool bMenuOnly, bool bWorkshopTitle);
 FTickerDelegate MakeLocalizationCountsCheck(FString Directory);
-FTickerDelegate MakeLocalizationSettingsCheck(FString Directory);
+FTickerDelegate MakeLocalizationSettingsCheck(FString Directory, bool bPlanningMode = false, bool bRebindPlanning = false);
 FTickerDelegate MakePlanActionsCheck(FString Mode);
 FTickerDelegate MakeEditingCheck(FString Mode, FString Slot, FString MoveSlot, FString Frames, int32 ExpectedCount);
 FTickerDelegate MakeAlignmentCheck(FString Frames, bool bGuide);
@@ -232,6 +235,24 @@ public:
             return;
         }
         FString MenuFrames;
+        const bool bSeedPipeBlueprint = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPlanningPipeSeed"));
+        if (bSeedPipeBlueprint || FParse::Value(FCommandLine::Get(), TEXT("SaveCheckPlanningPipe="), MenuFrames))
+        {
+            Handle = FTSTicker::GetCoreTicker().AddTicker(MakePlanningPipeCheck(MoveTemp(MenuFrames), bSeedPipeBlueprint), 0.12f);
+            return;
+        }
+        if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckPlanningModeSettings="), MenuFrames))
+        {
+            const bool bRebind = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPlanningModeSettingsRebind"));
+            Handle = FTSTicker::GetCoreTicker().AddTicker(MakeLocalizationSettingsCheck(MoveTemp(MenuFrames), true, bRebind), 0.15f);
+            return;
+        }
+        if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckPlanningMode="), MenuFrames))
+        {
+            const bool bRestart = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPlanningModeRestart"));
+            Handle = FTSTicker::GetCoreTicker().AddTicker(MakePlanningModeCheck(MoveTemp(MenuFrames), bRestart), 0.12f);
+            return;
+        }
         if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckLocalizationSettings="), MenuFrames))
         {
             Handle = FTSTicker::GetCoreTicker().AddTicker(MakeLocalizationSettingsCheck(MoveTemp(MenuFrames)), 0.15f);
@@ -280,6 +301,19 @@ public:
                 return;
             }
             Handle = FTSTicker::GetCoreTicker().AddTicker(MakePlanActionsCheck(MoveTemp(ActionMode)), 0.25f);
+            return;
+        }
+        FString BuildTarget;
+        if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckBuildInterception="), BuildTarget))
+        {
+            if (BuildTarget != TEXT("foundation") && BuildTarget != TEXT("blueprint") && BuildTarget != TEXT("belt"))
+            {
+                UE_LOG(LogSaveCheck, Error, TEXT("Unknown SaveCheckBuildInterception target"));
+                FPlatformMisc::RequestExit(false);
+                return;
+            }
+            const bool bIntercept = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckBlockConstruction"));
+            Handle = FTSTicker::GetCoreTicker().AddTicker(MakeBuildInterceptionCheck(MoveTemp(BuildTarget), bIntercept), 0.12f);
             return;
         }
         FString BuildScenario;
