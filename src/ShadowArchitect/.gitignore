@@ -1,3 +1,9 @@
 /Binaries/
 /Intermediate/
 /Saved/
+/Content/Localization/**/*.archive
+/Content/Localization/**/*.manifest
+/Content/Localization/**/*.locmeta
+/Content/Localization/**/*.locres
+/Content/Localization/**/*_Conflicts.txt
+/Content/Localization/**/*.csv

@@ -10,6 +10,9 @@
   "IsExperimentalVersion": true,
   "CanContainContent": true,
   "BuiltInInitialFeatureState": "Active",
+  "LocalizationTargets": [
+    { "Name": "ShadowArchitect", "LoadingPolicy": "Always", "ConfigGenerationPolicy": "Never" }
+  ],
   "Modules": [
     { "Name": "ShadowArchitect", "Type": "Runtime", "LoadingPhase": "Default", "PlatformAllowList": ["Win64"] }
   ],
