@@ -4,7 +4,8 @@
 #include "Components/Button.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "Components/TextRenderComponent.h"
+#include "Components/SceneComponent.h"
+#include "Components/WidgetComponent.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -28,6 +29,8 @@
 #include "Hologram/FGBlueprintHologram.h"
 #include "Interfaces/IPluginManager.h"
 #include "InputKeyEventArgs.h"
+#include "InputAction.h"
+#include "Kismet/KismetInternationalizationLibrary.h"
 #include "Layout/Children.h"
 #include "Layout/WidgetPath.h"
 #include "Materials/MaterialInterface.h"
@@ -35,6 +38,7 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "PlanMenuPointer.h"
+#include "PlayerMappableKeySettings.h"
 #include "ProjectionGeometry.h"
 #include "Resources/FGBuildingDescriptor.h"
 #include "UI/FGButtonWidget.h"
@@ -392,7 +396,7 @@ struct FMenuProbe
         int32 Count = 0;
         for (const auto& Message : Messages)
         {
-            const FString Text = Message.MessageText.ToString();
+            const FString Text = Message.MessageText.BuildSourceString();
             if (Message.MessageSender.ToString() != TEXT("Shadow Architect") || !Text.StartsWith(TEXT("Selected ")))
                 continue;
             int32 End = INDEX_NONE;
@@ -412,7 +416,7 @@ struct FMenuProbe
         const FString Expected = FString::Printf(TEXT("Cancelled move for plan [%s]."), *Id.ToString());
         return Messages.ContainsByPredicate([&Expected](const FChatMessageStruct& Message)
         {
-            return Message.MessageSender.ToString() == TEXT("Shadow Architect") && Message.MessageText.ToString() == Expected;
+            return Message.MessageSender.ToString() == TEXT("Shadow Architect") && Message.MessageText.BuildSourceString() == Expected;
         });
     }
 
@@ -911,6 +915,398 @@ FTickerDelegate MakePlanActionsCheck(FString Mode)
     return FTickerDelegate::CreateLambda([Probe = MoveTemp(Probe)](float) mutable { return Probe.Tick(); });
 }
 
+DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckLocalization, Log, All);
+
+namespace
+{
+struct FLocalizationProbe : FMenuProbe
+{
+    enum class ELocalizationStep { Ready, Language, Select, Marker, Open, Menu, Guide, Refuse, Clear, Cancel };
+    ELocalizationStep LocalizationStep = ELocalizationStep::Ready;
+    FString Directory;
+    TArray<FString> Languages;
+    FInputChord ClearChord;
+    int32 LanguageIndex = 0;
+    int32 Wait = 0;
+    int32 ChatStart = 0;
+    bool bKeepLanguage = false;
+    bool bEngineLanguage = false;
+    bool bMenuOnly = false;
+    bool bWorkshopTitle = false;
+    bool bMarkerFramed = false;
+
+    void Advance(ELocalizationStep NextStep)
+    {
+        LocalizationStep = NextStep;
+        Wait = 0;
+    }
+
+    static bool Complete(bool bPassed, const TCHAR* Reason)
+    {
+        UE_LOG(LogSaveCheckLocalization, Display, TEXT("pass=%d %s"), bPassed, Reason);
+        FPlatformMisc::RequestExit(false);
+        return false;
+    }
+
+    static TArray<FChatMessageStruct> ChatMessages(UWorld& World)
+    {
+        TArray<FChatMessageStruct> Messages;
+        if (auto* Chat = AFGChatManager::Get(&World)) Chat->GetReceivedChatMessages(Messages);
+        return Messages;
+    }
+
+    static bool ViewportContains(FStringView Label)
+    {
+        const auto View = GEngine->GameViewport->GetGameViewportWidget();
+        const auto Window = View ? FSlateApplication::Get().FindWidgetWindow(View.ToSharedRef()) : nullptr;
+        return Window && HasText(*Window, Label);
+    }
+
+    static bool VerifyBinding(AFGPlayerController& Player, FName Mapping, const TCHAR* Expected)
+    {
+        const auto* Action = UFGInputLibrary::FindInputActionByMappingName(&Player, Mapping).Get();
+        const auto* Settings = Action ? Action->GetPlayerMappableKeySettings().Get() : nullptr;
+        const FString Label = Settings ? Settings->DisplayName.ToString() : FString();
+        UE_LOG(LogSaveCheckLocalization, Display, TEXT("input_action=%s display_name=%s expected=%s"),
+            *Mapping.ToString(), *Label, Expected);
+        return Label == Expected;
+    }
+
+    static const UWidgetComponent* FindSelectedMarker(UWorld& World, const TCHAR* Expected)
+    {
+        auto* Projection = FindObject<UClass>(nullptr, TEXT("/Script/ShadowArchitect.ShadowProjection"));
+        if (!Projection) return nullptr;
+        for (TActorIterator<AActor> It(&World, Projection); It; ++It)
+        {
+            const TInlineComponentArray<UWidgetComponent*> Labels(*It);
+            for (const auto* Label : Labels)
+            {
+                const auto& Widget = Label->GetSlateWidget();
+                if (Label->IsVisible() && Widget && HasText(*Widget, Expected)) return Label;
+            }
+        }
+        return nullptr;
+    }
+
+    static bool SetWorkshopTitle(UWorld& World)
+    {
+        auto* Type = FindObject<UClass>(nullptr, TEXT("/Script/ShadowArchitect.ShadowPlanSubsystem"));
+        if (!Type) return false;
+        TActorIterator<AActor> Subsystem(&World, Type);
+        const auto* Plans = FindFProperty<FArrayProperty>(Type, TEXT("Plans"));
+        const auto* Record = CastField<FStructProperty>(Plans ? Plans->Inner : nullptr);
+        const auto* Name = Record ? FindFProperty<FStrProperty>(Record->Struct, TEXT("BlueprintId")) : nullptr;
+        if (!Subsystem || !Name) return false;
+        FScriptArrayHelper Records(Plans, Plans->ContainerPtrToValuePtr<void>(*Subsystem));
+        if (Records.Num() == 0) return false;
+        Name->SetPropertyValue_InContainer(Records.GetRawPtr(Records.Num() - 1), TEXT("Цех №2"));
+        return true;
+    }
+
+    bool Capture(const FString& Language, const TCHAR* Surface) const
+    {
+        const FString Path = Directory / (Language + TEXT("-") + Surface + TEXT(".png"));
+        if (!FScreenshotRequest::IsScreenshotRequested() && IFileManager::Get().FileSize(*Path) <= 0)
+            FScreenshotRequest::RequestScreenshot(Path, true, false);
+        return IFileManager::Get().FileSize(*Path) > 0;
+    }
+
+    bool TickLocalization(UWorld& World, AFGPlayerController& Player)
+    {
+        if (++Wait > 70)
+        {
+            UE_LOG(LogSaveCheckLocalization, Error, TEXT("requested=%s current=%s step=%d"),
+                *Languages[LanguageIndex], *UKismetInternationalizationLibrary::GetCurrentLanguage(),
+                static_cast<int32>(LocalizationStep));
+            return Complete(false, TEXT("step timeout"));
+        }
+        const FString& Language = Languages[LanguageIndex];
+        const bool bRussian = Language == TEXT("ru");
+        const TCHAR* Move = bRussian ? TEXT("Переместить") : TEXT("Move");
+        const TCHAR* Cancel = bRussian ? TEXT("Отмена (Esc)") : TEXT("Cancel (Esc)");
+        const TCHAR* ShowGuide = bRussian ? TEXT("Показать ориентир") : TEXT("Show alignment guide");
+        const TCHAR* OpenBuild = bRussian ? TEXT("Открыть предпросмотр") : TEXT("Open build preview");
+        const auto* Target = Initial.IsEmpty() ? nullptr : &Initial.Last();
+        switch (LocalizationStep)
+        {
+        case ELocalizationStep::Ready:
+            if (Wait < 35) break;
+            if (bWorkshopTitle && !SetWorkshopTitle(World)) return Complete(false, TEXT("could not name the test fixture"));
+            Initial = ReadMenuPlans(World);
+            MenuInput = ReadChord(Player, TEXT("ShadowArchitect.OpenPlanMenu"));
+            SelectInput = ReadChord(Player, TEXT("ShadowArchitect.SelectUnderCrosshair"));
+            if (Initial.IsEmpty() || !MenuInput.IsValidChord()) return Complete(false, TEXT("missing saved plan or menu mapping"));
+            if (!bMenuOnly)
+            {
+                UFGInputLibrary::RebindEnhancedKeyMapping(&Player, TEXT("ShadowArchitect.ClearInView"),
+                    EKeys::F11, { EKeys::LeftControl, EKeys::LeftShift });
+                ClearChord = ReadChord(Player, TEXT("ShadowArchitect.ClearInView"));
+                if (!SelectInput.IsValidChord() || ClearChord != FInputChord(EKeys::F11, true, true, false, false))
+                    return Complete(false, TEXT("missing select mapping or clear rebind failed"));
+                if (bWorkshopTitle)
+                {
+                    const FName Mapping(TEXT("ShadowArchitect.Place"));
+                    UFGInputLibrary::RebindEnhancedKeyMapping(&Player, Mapping,
+                        EKeys::F10, { EKeys::LeftControl, EKeys::LeftShift });
+                    const FInputChord PlaceChord = ReadChord(Player, Mapping);
+                    if (PlaceChord != FInputChord(EKeys::F10, true, true, false, false))
+                        return Complete(false, TEXT("placement rebind failed"));
+                    if (auto* Settings = UFGGameUserSettings::GetFGGameUserSettings()) Settings->SaveSettings();
+                    UE_LOG(LogSaveCheckLocalization, Display, TEXT("saved_place_key=%s"), *PlaceChord.GetInputText().ToString());
+                }
+            }
+            UE_LOG(LogSaveCheckLocalization, Display, TEXT("startup=%s plans=%d id=%s blueprint=%s menu_key=%s clear_key=%s"),
+                *UKismetInternationalizationLibrary::GetCurrentLanguage(), Initial.Num(), *Initial.Last().Id.ToString(),
+                *Initial.Last().Name, *MenuInput.GetInputText().ToString(), *ClearChord.GetInputText().ToString());
+            for (const auto& Message : ChatMessages(World))
+                if (Message.MessageSender.ToString() == TEXT("Shadow Architect"))
+                    UE_LOG(LogSaveCheckLocalization, Display, TEXT("startup_chat=%s"), *Message.MessageText.ToString());
+            Advance(ELocalizationStep::Language);
+            break;
+        case ELocalizationStep::Language:
+        {
+            const FString Current = UKismetInternationalizationLibrary::GetCurrentLanguage();
+            if (Current == Language || Current.StartsWith(Language + TEXT("-")))
+            {
+                UE_LOG(LogSaveCheckLocalization, Display, TEXT("requested=%s language=%s locale=%s"),
+                    *Language, *Current, *UKismetInternationalizationLibrary::GetCurrentLocale());
+                Approach = 0;
+                if (!Aim(Player, Target->AimPoint)) return Complete(false, TEXT("could not aim at saved plan"));
+                if (!bMenuOnly && !VerifyBinding(Player, TEXT("ShadowArchitect.ClearInView"),
+                    bRussian ? TEXT("Очистить планы в кадре") : TEXT("Clear plans in view")))
+                    return Complete(false, TEXT("wrong clear action display name"));
+                Advance(bMenuOnly ? ELocalizationStep::Open : ELocalizationStep::Select);
+                break;
+            }
+            if (bKeepLanguage) return Complete(false, TEXT("profile did not start in the requested language"));
+            if (Wait == 1)
+            {
+                if (bEngineLanguage)
+                {
+                    UE_LOG(LogSaveCheckLocalization, Display, TEXT("language_route=UnrealEngine"));
+                    UKismetInternationalizationLibrary::SetCurrentLanguageAndLocale(Language, true);
+                }
+                else if (auto* Settings = UFGGameUserSettings::GetFGGameUserSettings())
+                {
+                    UE_LOG(LogSaveCheckLocalization, Display, TEXT("language_route=SetPrimaryLanguage"));
+                    Settings->SetPrimaryLanguage(Language);
+                }
+            }
+            if (!bEngineLanguage && Wait == 8)
+            {
+                auto* Settings = UFGGameUserSettings::GetFGGameUserSettings();
+                if (!Settings) return Complete(false, TEXT("stock game settings unavailable"));
+                Settings->SetPrimaryLanguage(Current);
+                Settings->SetSecondaryLanguage(Language);
+                UE_LOG(LogSaveCheckLocalization, Display, TEXT("language_route=QuickSwitchLanguage"));
+                Settings->QuickSwitchLanguage();
+            }
+            break;
+        }
+        case ELocalizationStep::Select:
+            if (Stroke(Player, SelectInput))
+            {
+                bMarkerFramed = false;
+                Advance(ELocalizationStep::Marker);
+            }
+            break;
+        case ELocalizationStep::Marker:
+        {
+            const TCHAR* Label = bRussian ? TEXT("ВЫБРАН") : TEXT("SELECTED");
+            const auto* Marker = FindSelectedMarker(World, Label);
+            if (!Marker || !Camera.IsValid()) break;
+            if (!bMarkerFramed)
+            {
+                const FVector Center = Marker->GetComponentLocation();
+                const FVector Eye = Center + FVector(360, -280, 50);
+                Camera->SetActorLocationAndRotation(Eye, (Center - Eye).Rotation());
+                bMarkerFramed = true;
+                break;
+            }
+            if (!Capture(Language, TEXT("selection"))) break;
+            for (const auto& Message : ChatMessages(World))
+            {
+                const FString& Text = Message.MessageText.ToString();
+                if (Text.StartsWith(bRussian ? TEXT("Выбран план ") : TEXT("Selected "))
+                    && Text.Contains(Target->Name) && Text.Contains(Target->Id.ToString()))
+                {
+                    UE_LOG(LogSaveCheckLocalization, Display, TEXT("selected_marker=%s selection_notice=%s"), Label, *Text);
+                    if (!Aim(Player, Target->AimPoint)) return Complete(false, TEXT("could not restore menu aim"));
+                    Advance(ELocalizationStep::Open);
+                    break;
+                }
+            }
+            break;
+        }
+        case ELocalizationStep::Open:
+            if (Stroke(Player, MenuInput)) Advance(ELocalizationStep::Menu);
+            break;
+        case ELocalizationStep::Menu:
+        {
+            auto CancelButton = FindMenuButton(Cancel);
+            if (!CancelButton && bMenuOnly) CancelButton = FindMenuButton(TEXT("Cancel (Esc)"));
+            const auto Panel = CancelButton ? CancelButton->GetParentWidget() : nullptr;
+            if (!Panel || !HasText(*Panel, Target->Name))
+            {
+                if (Wait < 6) break;
+                if (IsPlanMenuButtonVisible(Move) || IsPlanMenuButtonVisible(bRussian ? TEXT("Move") : TEXT("Переместить")))
+                {
+                    UE_LOG(LogSaveCheckLocalization, Error, TEXT("requested=%s expected_move=%s visible_ru=%d visible_en=%d"),
+                        *Language, Move, IsPlanMenuButtonVisible(TEXT("Переместить")), IsPlanMenuButtonVisible(TEXT("Move")));
+                    if (!SlateKey(EKeys::Escape)) return Complete(false, TEXT("could not close the current menu"));
+                }
+                if (++Approach >= 5)
+                    return Complete(false, TEXT("expected localized menu and unchanged blueprint name"));
+                if (!Aim(Player, Target->AimPoint)) return Complete(false, TEXT("could not aim at alternate approach"));
+                Advance(ELocalizationStep::Open);
+                break;
+            }
+            if (!IsPlanMenuButtonVisible(Move)) return Complete(false, TEXT("menu showed the wrong Move label"));
+            if (!Capture(Language, TEXT("menu"))) break;
+            UE_LOG(LogSaveCheckLocalization, Display, TEXT("menu=%s blueprint=%s id=%s"), Move, *Target->Name, *Target->Id.ToString());
+            if (!bMenuOnly)
+            {
+                const bool bGuideEnabled = IsPlanMenuButtonVisible(ShowGuide)
+                    ? ClickPlanMenuButton(ShowGuide) : SlateKey(EKeys::Escape);
+                if (!bGuideEnabled) return Complete(false, TEXT("could not show the alignment guide"));
+                Advance(ELocalizationStep::Guide);
+                break;
+            }
+            if (!SlateKey(EKeys::Escape)) return Complete(false, TEXT("could not close localized menu"));
+            if (++LanguageIndex == Languages.Num()) return Complete(true, TEXT("localized menu verified"));
+            Advance(ELocalizationStep::Language);
+            break;
+        }
+        case ELocalizationStep::Guide:
+        {
+            const TCHAR* Guide = bRussian ? TEXT("Ориентир · Выберите станок или фундамент FICSIT 1 м")
+                : TEXT("Alignment guide · Select a machine or FICSIT Foundation 1 m");
+            if (!bPressed && (!ViewportContains(Guide) || !Capture(Language, TEXT("guide")))) break;
+            if (Stroke(Player, MenuInput))
+            {
+                UE_LOG(LogSaveCheckLocalization, Display, TEXT("guide=%s"), Guide);
+                ChatStart = ChatMessages(World).Num();
+                Advance(ELocalizationStep::Refuse);
+            }
+            break;
+        }
+        case ELocalizationStep::Refuse:
+            if (!ClickPlanMenuButton(OpenBuild)) break;
+            if (auto* Chat = Player.FindFunction(TEXT("EnterChatMessage")))
+            {
+                struct { FString Message; } Args{ TEXT("/shadowplace") };
+                Player.ProcessEvent(Chat, &Args);
+            }
+            else return Complete(false, TEXT("stock chat input is unavailable"));
+            Advance(ELocalizationStep::Clear);
+            break;
+        case ELocalizationStep::Clear:
+            if (!Stroke(Player, ClearChord)) break;
+            Advance(ELocalizationStep::Cancel);
+            break;
+        case ELocalizationStep::Cancel:
+        {
+            const auto View = GEngine->GameViewport->GetGameViewportWidget();
+            const auto Window = View ? FSlateApplication::Get().FindWidgetWindow(View.ToSharedRef()) : nullptr;
+            if (!Window) break;
+            const FString HeadingPrefix = bRussian ? TEXT("В кадре планов: ") : TEXT("Plans in view: ");
+            const FString Heading = FindTextPrefix(*Window, *HeadingPrefix);
+            const FString Key = UFGInputLibrary::GetInputActionNameAsText_Keyboard(&Player, TEXT("ShadowArchitect.ClearInView")).ToString();
+            const FString Hint = bRussian ? Key + TEXT(" — подтвердить. Esc — отмена.")
+                : Key + TEXT(" to confirm. Esc to cancel.");
+            if (Heading.IsEmpty() || !HasText(*Window, Hint) || !Capture(Language, TEXT("clear"))) break;
+            if (!SlateKey(EKeys::Escape)) return Complete(false, TEXT("clear panel did not accept Escape"));
+            UE_LOG(LogSaveCheckLocalization, Display, TEXT("clear_heading=%s clear_hint=%s"), *Heading, *Hint);
+            const auto Messages = ChatMessages(World);
+            const TCHAR* SourceRefusal = bRussian ? TEXT("У плана нет подтверждённого источника.")
+                : TEXT("This plan has no verifiable Blueprint source.");
+            const TCHAR* CommandRefusal = bRussian ? TEXT("Сначала выберите чертёж в строительном меню.")
+                : TEXT("Select a blueprint with the Build Gun first.");
+            const TCHAR* ClearCancel = bRussian ? TEXT("Очистка планов в кадре отменена.")
+                : TEXT("Cancelled clearing plans in view.");
+            const FString CountText = Heading.RightChop(HeadingPrefix.Len());
+            const FString TargetNotice = TEXT("Clear in view: ") + CountText
+                + (CountText == TEXT("1") ? TEXT(" target.") : TEXT(" targets."));
+            bool bSourceRefusal = false, bCommandRefusal = false, bClearCancel = false;
+            bool bTargetNotice = bRussian;
+            for (int32 Index = ChatStart; Index < Messages.Num(); ++Index)
+            {
+                const FString& Message = Messages[Index].MessageText.ToString();
+                UE_LOG(LogSaveCheckLocalization, Display, TEXT("chat=%s"), *Message);
+                bSourceRefusal |= Message.Contains(SourceRefusal);
+                bCommandRefusal |= Message.Contains(CommandRefusal);
+                bClearCancel |= Message == ClearCancel;
+                bTargetNotice |= Message == TargetNotice;
+            }
+            if (!bSourceRefusal || !bCommandRefusal || !bClearCancel || !bTargetNotice)
+                return Complete(false, TEXT("expected localized refusals, clear count and cancellation"));
+            const auto Current = ReadMenuPlans(World);
+            if (Current.Num() != Initial.Num()) return Complete(false, TEXT("test plan count changed"));
+            for (int32 Index = 0; Index < Current.Num(); ++Index)
+                if (Current[Index].Id != Initial[Index].Id || Current[Index].Name != Initial[Index].Name
+                    || !Current[Index].Pose.Equals(Initial[Index].Pose, 0.01))
+                return Complete(false, TEXT("clear cancellation or refusal changed the test plans"));
+            UE_LOG(LogSaveCheckLocalization, Display, TEXT("unchanged=%s blueprint=%s count=%d"),
+                *Target->Id.ToString(), *Target->Name, Current.Num());
+            if (++LanguageIndex == Languages.Num()) return Complete(true, TEXT("localized menu, guide and clear panel verified"));
+            Advance(ELocalizationStep::Language);
+            break;
+        }
+        }
+        return true;
+    }
+
+    static FString FindTextPrefix(SWidget& Widget, const TCHAR* Prefix)
+    {
+        if (Widget.GetType() == TEXT("STextBlock"))
+        {
+            const FString Text = static_cast<STextBlock&>(Widget).GetText().ToString();
+            if (Text.StartsWith(Prefix)) return Text;
+        }
+        if (FChildren* Children = Widget.GetChildren())
+            for (int32 Index = 0; Index < Children->Num(); ++Index)
+            {
+                FString Text = FindTextPrefix(Children->GetChildAt(Index).Get(), Prefix);
+                if (!Text.IsEmpty()) return Text;
+            }
+        return {};
+    }
+
+    bool Tick()
+    {
+        if (++Total > 1000) return Complete(false, TEXT("world timeout"));
+        if (!GEngine || !GEngine->GameViewport || !GEngine->GameViewport->Viewport || !FSlateApplication::IsInitialized())
+            return true;
+        for (const FWorldContext& Context : GEngine->GetWorldContexts())
+        {
+            auto* World = Context.World();
+            if (!World || !World->IsGameWorld() || !World->HasBegunPlay()
+                || !World->GetMapName().Contains(TEXT("Persistent_Level"))) continue;
+            auto* Save = UFGSaveSession::Get(World);
+            auto* Player = Cast<AFGPlayerController>(World->GetFirstPlayerController());
+            if (!Save || !Player || !Player->GetPawn() || !Player->PlayerInput) continue;
+            Save->SetAutoSaveEnabled(false);
+            return TickLocalization(*World, *Player);
+        }
+        return true;
+    }
+};
+}
+
+FTickerDelegate MakeLocalizationCheck(FString Directory, TArray<FString> Languages, bool bKeepLanguage,
+    bool bEngineLanguage, bool bMenuOnly, bool bWorkshopTitle)
+{
+    FLocalizationProbe Probe;
+    Probe.Directory = FPaths::ConvertRelativePathToFull(Directory);
+    Probe.Languages = MoveTemp(Languages);
+    Probe.bKeepLanguage = bKeepLanguage;
+    Probe.bEngineLanguage = bEngineLanguage;
+    Probe.bMenuOnly = bMenuOnly;
+    Probe.bWorkshopTitle = bWorkshopTitle;
+    IFileManager::Get().MakeDirectory(*Probe.Directory, true);
+    return FTickerDelegate::CreateLambda([Probe = MoveTemp(Probe)](float) mutable { return Probe.Tick(); });
+}
+
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckEditing, Log, All);
 
 namespace
@@ -970,7 +1366,7 @@ struct FEditingProbe : FMenuProbe
         if (Chat) Chat->GetReceivedChatMessages(Messages);
         return Messages.FilterByPredicate([Text](const FChatMessageStruct& Message)
         {
-            return Message.MessageSender.ToString() == TEXT("Shadow Architect") && Message.MessageText.ToString() == Text;
+            return Message.MessageSender.ToString() == TEXT("Shadow Architect") && Message.MessageText.BuildSourceString() == Text;
         }).Num();
     }
 
@@ -1023,7 +1419,7 @@ struct FEditingProbe : FMenuProbe
         bool bMatches = false;
         for (TActorIterator<AActor> View(&World, Type); View; ++View)
         {
-            const auto* Text = Cast<UTextRenderComponent>(Marker->GetObjectPropertyValue_InContainer(*View));
+            const auto* Text = Cast<USceneComponent>(Marker->GetObjectPropertyValue_InContainer(*View));
             if (!IsValid(Text) || !Text->IsVisible() || View->IsHidden()) continue;
             ++Visible;
             bMatches = Target && Target->Pose.Equals(View->GetActorTransform(), 0.1);
@@ -1658,7 +2054,7 @@ struct FEditingProbe : FMenuProbe
         case EEdit::ClearAsk:
         case EEdit::ClearAskAgain:
             if (!Stroke(Player, ClearInput)) break;
-            if (ChatCount(World, TEXT("Clear in view: 2 target(s).")) != (Edit == EEdit::ClearAsk ? 1 : 2)
+            if (ChatCount(World, TEXT("Clear in view: 2 targets.")) != (Edit == EEdit::ClearAsk ? 1 : 2)
                 || !Unchanged(World)) return End(false, TEXT("clear prompt target count"));
             UE_LOG(LogSaveCheckEditing, Display, TEXT("input=Ctrl+Shift+X count=2 unchanged=1"));
             Advance(Edit == EEdit::ClearAsk ? EEdit::ClearCancel : EEdit::ClearConfirm);
@@ -1680,7 +2076,7 @@ struct FEditingProbe : FMenuProbe
             }
             if (!Stroke(Player, ClearInput)) break;
             if (!CheckRemaining(World, 2) || !CheckMarker(World, nullptr, TEXT("clear"))
-                || ChatCount(World, TEXT("Cleared 2 plan(s) from the requested view.")) != 1)
+                || ChatCount(World, TEXT("Cleared 2 plans from the requested view.")) != 1)
                 return End(false, TEXT("clear confirmation must use original snapshot"));
             UE_LOG(LogSaveCheckEditing, Display, TEXT("input=Ctrl+Shift+X confirmed=2 camera_turned=1"));
             Report(World, TEXT("after_clear"));
@@ -1691,7 +2087,7 @@ struct FEditingProbe : FMenuProbe
             break;
         case EEdit::ClearHidden:
             if (!Stroke(Player, ClearInput)) break;
-            if (ChatCount(World, TEXT("Clear in view: 0 target(s).")) != 1
+            if (ChatCount(World, TEXT("Clear in view: 0 targets.")) != 1
                 || !MatchViews(World, ReadMenuPlans(World), false)) return End(false, TEXT("hidden clear count"));
             UE_LOG(LogSaveCheckEditing, Display, TEXT("input=Ctrl+Shift+X hidden_count=0"));
             Advance(EEdit::ClearShow);

@@ -18,6 +18,10 @@ FTickerDelegate MakeViewCheck(FString OutputDir, bool bCustomKeys);
 FTickerDelegate MakeBuildCheck(FString Mode);
 FTickerDelegate MakeKeybindingCheck(FString Mode);
 FTickerDelegate MakeMenuCheck(FString OutputDir);
+FTickerDelegate MakeLocalizationCheck(FString Directory, TArray<FString> Languages, bool bKeepLanguage,
+    bool bEngineLanguage, bool bMenuOnly, bool bWorkshopTitle);
+FTickerDelegate MakeLocalizationCountsCheck(FString Directory);
+FTickerDelegate MakeLocalizationSettingsCheck(FString Directory);
 FTickerDelegate MakePlanActionsCheck(FString Mode);
 FTickerDelegate MakeEditingCheck(FString Mode, FString Slot, FString MoveSlot, FString Frames, int32 ExpectedCount);
 FTickerDelegate MakeAlignmentCheck(FString Frames, bool bGuide);
@@ -228,6 +232,38 @@ public:
             return;
         }
         FString MenuFrames;
+        if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckLocalizationSettings="), MenuFrames))
+        {
+            Handle = FTSTicker::GetCoreTicker().AddTicker(MakeLocalizationSettingsCheck(MoveTemp(MenuFrames)), 0.15f);
+            return;
+        }
+        if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckLocalizationCounts="), MenuFrames))
+        {
+            Handle = FTSTicker::GetCoreTicker().AddTicker(MakeLocalizationCountsCheck(MoveTemp(MenuFrames)), 0.15f);
+            return;
+        }
+        if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckLocalization="), MenuFrames))
+        {
+            FString Requested = TEXT("ru,en,pl");
+            FParse::Value(FCommandLine::Get(), TEXT("SaveCheckExpectedLanguages="), Requested, false);
+            TArray<FString> Languages;
+            Requested.ParseIntoArray(Languages, TEXT(","), true);
+            const bool bKeep = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckKeepLanguage"));
+            const bool bEngine = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckEngineLanguage"));
+            const bool bMenuOnly = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckLocalizationMenuOnly"));
+            const bool bWorkshopTitle = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckLocalizationWorkshopTitle"));
+            if (Languages.IsEmpty() || (bKeep && (Languages.Num() != 1 || bEngine))
+                || Languages.ContainsByPredicate([](const FString& Language)
+                    { return Language != TEXT("ru") && Language != TEXT("en") && Language != TEXT("pl"); }))
+            {
+                UE_LOG(LogSaveCheck, Error, TEXT("Invalid localization test language list or switch mode"));
+                FPlatformMisc::RequestExit(false);
+                return;
+            }
+            Handle = FTSTicker::GetCoreTicker().AddTicker(
+                MakeLocalizationCheck(MoveTemp(MenuFrames), MoveTemp(Languages), bKeep, bEngine, bMenuOnly, bWorkshopTitle), 0.15f);
+            return;
+        }
         if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckPlanMenu="), MenuFrames))
         {
             Handle = FTSTicker::GetCoreTicker().AddTicker(MakeMenuCheck(MoveTemp(MenuFrames)), 0.25f);

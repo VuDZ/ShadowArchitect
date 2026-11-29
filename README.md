@@ -2,7 +2,9 @@
 
 Планирование фабрики в одиночной Satisfactory. Игрок выставляет пользовательский Blueprint штатным Build Gun и отдельной клавишей фиксирует его проекцию. Исходники рассчитаны на Windows Steam, Satisfactory **CL 520140**, SML **3.12.1** и UE **5.6.1-CSS**. [Совместимость в релизе SML](https://github.com/satisfactorymodding/SatisfactoryModLoader/releases/tag/v3.12.1)
 
-**Локальная сборка 0.3.1 для Steam Windows.** При переходе Ghost → Wireframe штатно меняются материалы существующих компонентов. Распакуйте архив в `<игра>/FactoryGame/Mods/GameFeatures/ShadowArchitect/` рядом с SML 3.12.1. [Установочный ZIP](dist/ShadowArchitect-0.3.1-Steam-Windows.zip) · [Проверка F06](docs/tasks/f-projection-performance/06-enable-wireframe-reuse-in-release.md)
+**Локальная сборка 0.3.2 для Steam Windows.** Shadow Architect использует выбранный в Satisfactory язык. Доступны русский и английский. Для остальных языков игра показывает английские тексты мода. После применения языка откройте меню плана, чтобы увидеть новые подписи. Распакуйте архив в `<игра>/FactoryGame/Mods/GameFeatures/ShadowArchitect/` рядом с SML 3.12.1. [Установочный ZIP](dist/ShadowArchitect-0.3.2-Steam-Windows.zip) · [Проверка языков](docs/tasks/l-localization/03-verify-game-language.md)
+
+**Предыдущая локальная сборка 0.3.1 для Steam Windows.** При переходе Ghost → Wireframe штатно меняются материалы существующих компонентов. [Установочный ZIP](dist/ShadowArchitect-0.3.1-Steam-Windows.zip) · [Проверка F06](docs/tasks/f-projection-performance/06-enable-wireframe-reuse-in-release.md)
 
 **Предыдущая локальная сборка 0.3.0 для Steam Windows.** Добавлены опора на видимые планы, подсветка пересечений и боковая панель действующих клавиш. Обновлено меню плана. [Карточки размещения на голограммах](docs/tasks/archive/h-hologram-placement/)
 
@@ -22,14 +24,14 @@
 
 1. Подготовьте Starter Project тега `v3.12.1` с соответствующими бинарными зависимостями, редактором 5.6.1-CSS и интеграцией Wwise 2025.1.6.9117. Руководство указывает VS 2022 и MSVC v143 14.38. [Исходный проект](https://github.com/satisfactorymodding/SatisfactoryModLoader/tree/v3.12.1) · [Зависимости](https://docs.ficsit.app/satisfactory-modding/latest/Development/BeginnersGuide/dependencies.html) · [Подготовка проекта](https://docs.ficsit.app/satisfactory-modding/latest/Development/BeginnersGuide/project_setup.html)
 2. При закрытом редакторе поместите `ShadowArchitect.uplugin`, `Config`, `Content` и `Source` из `src/ShadowArchitect` в `<Starter>/Mods/GameFeatures/ShadowArchitect/`. На машине разработки вместо копии можно использовать junction на каталог плагина. Если в `<Starter>/Mods/ShadowArchitect/` осталась прежняя копия, вынесите её за пределы `Mods`.
-3. Обновите project files для `FactoryGame.uproject`. Соберите проект `FactoryGame` в конфигурации **Development Editor | Win64**. Откройте проект в CSS-редакторе. [Конфигурации сборки](https://docs.ficsit.app/satisfactory-modding/latest/Development/Cpp/setup.html)
+3. Обновите project files для `FactoryGame.uproject`. Соберите проект `FactoryGame` в конфигурации **Development Editor | Win64**. Откройте проект в CSS-редакторе. Перед упаковкой соберите ресурсы локализации. [Конфигурации сборки](https://docs.ficsit.app/satisfactory-modding/latest/Development/Cpp/setup.html) · [Сборка переводов](docs/localization.md)
 4. При закрытой игре выберите в **Alpakit Dev** плагин **Shadow Architect**, Windows, каталог Steam-игры и **Copy to Game Path**. Запустите упаковку. Для ручной диагностики клиентская цель — `FactoryGameSteam`, конфигурация **Shipping | Win64**. Установленная версия SML должна совпадать с целевой. Плагин ставится в `<игра>/FactoryGame/Mods/GameFeatures/ShadowArchitect/`.
 5. Для передаваемого пакета запустите **Alpakit Release**. В `Config/Alpakit.ini` выбрана цель Windows. Архивы располагаются в `<Starter>/Saved/ArchivedPlugins/ShadowArchitect/`. В платформенном ZIP файл `ShadowArchitect.uplugin` лежит рядом с `Binaries/Win64/`. Содержимое такого ZIP распаковывают в каталог мода из шага 4. Если получен объединённый `ShadowArchitect.zip`, для ручной установки возьмите содержимое его папки `Windows/`. [Код упаковки Alpakit](https://github.com/satisfactorymodding/SatisfactoryModLoader/blob/v3.12.1/Mods/Alpakit/Source/Alpakit.Automation/PackagePlugin.cs)
-6. Откройте новый тестовый мир или отдельную копию сохранения. После загрузки ищите сообщение `Ready` в чате и `LogShadowArchitect` в `%LOCALAPPDATA%/FactoryGame/Saved/Logs/FactoryGame.log`. При ошибке загрузки проверьте в этом же журнале сообщения SML о версии и зависимостях.
+6. Откройте новый тестовый мир или отдельную копию сохранения. После загрузки ищите сообщение «Готово» или `Ready` в чате и `LogShadowArchitect` в `%LOCALAPPDATA%/FactoryGame/Saved/Logs/FactoryGame.log`. При ошибке загрузки проверьте в этом же журнале сообщения SML о версии и зависимостях.
 
 ## Управление
 
-В сборке из текущих исходников откройте **Настройки → Назначение клавиш (Keybindings) → Shadow Architect**, чтобы изменить или снять назначение. Кнопка **Reset to Default** возвращает исходные клавиши. При загрузке мира сообщение `Ready` показывает действующее назначение размещения.
+В сборке из текущих исходников откройте **Настройки → Назначения клавиш (Keybindings) → Shadow Architect**, чтобы изменить или снять назначение. Кнопка **Reset to Default** возвращает исходные клавиши. При загрузке мира сообщение «Готово» или `Ready` показывает действующее назначение размещения.
 
 Выберите Blueprint обычным способом, выставьте положение и поворот. Для точной установки можно сначала зафиксировать штатный предпросмотр в Nudge Mode. Нажмите клавишу размещения или отправьте `/shadowplace` в чате. С убранным Build Gun команда отвечает `Select a blueprint with the Build Gun first.`
 
