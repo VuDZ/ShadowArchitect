@@ -17,6 +17,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogSaveCheck, Log, All);
 FTickerDelegate MakeViewCheck(FString OutputDir, bool bCustomKeys);
 FTickerDelegate MakeBuildCheck(FString Mode);
 FTickerDelegate MakePlanningBlueprintCheck();
+FTickerDelegate MakeBuildingPlanCheck(FString Snapshot, FString OutputSlot, bool bReload);
 FTickerDelegate MakeBuildInterceptionCheck(FString Target, bool bIntercept);
 FTickerDelegate MakePlanningModeCheck(FString Frames, bool bRestart);
 FTickerDelegate MakePlanningPipeCheck(FString Frames, bool bSeed);
@@ -236,6 +237,15 @@ public:
             return;
         }
         FString MenuFrames;
+        FString BuildingSnapshot;
+        if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckBuildingPlan="), BuildingSnapshot))
+        {
+            FString OutputSlot;
+            FParse::Value(FCommandLine::Get(), TEXT("SaveCheckWrite="), OutputSlot);
+            const bool bReload = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckBuildingPlanReload"));
+            Handle = FTSTicker::GetCoreTicker().AddTicker(MakeBuildingPlanCheck(MoveTemp(BuildingSnapshot), MoveTemp(OutputSlot), bReload), 0.12f);
+            return;
+        }
         if (FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPlanningBlueprint")))
         {
             Handle = FTSTicker::GetCoreTicker().AddTicker(MakePlanningBlueprintCheck(), 0.12f);

@@ -174,6 +174,14 @@ void AShadowPlanSubsystem::Place()
     Notify(Result);
 }
 
+void AShadowPlanSubsystem::PlaceBuilding(AFGHologram& Preview)
+{
+    FText Result;
+    FShadowPlacement Plan;
+    if (CaptureBuilding(Preview, Plan, Result)) AddCapturedPlan(MoveTemp(Plan), Result);
+    Notify(Result);
+}
+
 void AShadowPlanSubsystem::TogglePlanningMode()
 {
     if (GetNetMode() != NM_Standalone)

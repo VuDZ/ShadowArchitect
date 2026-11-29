@@ -1,9 +1,11 @@
 #include "Algo/Count.h"
 #include "Buildables/FGBuildable.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "Equipment/FGBuildGunBuild.h"
 #include "FGBlueprintSubsystem.h"
@@ -23,6 +25,7 @@
 #include "FGRecipe.h"
 #include "FGRecipeManager.h"
 #include "FGSaveSession.h"
+#include "FGSaveSystem.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Hologram/FGBlueprintHologram.h"
@@ -35,6 +38,7 @@
 #include "Materials/MaterialInstance.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Patching/NativeHookManager.h"
@@ -50,6 +54,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckBuildInterception, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningMode, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningPipe, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningBlueprint, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckBuildingPlan, Log, All);
 
 namespace
 {
@@ -442,7 +447,7 @@ struct FInterceptionCheck
 };
 
 const FName PlanningMapping(TEXT("ShadowArchitect.PlanningMode"));
-const TCHAR UnsupportedPlanningText[] = TEXT("Planning mode places Blueprints only. Turn it off to build.");
+const TCHAR UnsupportedPlanningText[] = TEXT("Planning mode cannot place this type yet. Turn it off to build.");
 
 FString FindPlanningIndicator(SWidget& Widget)
 {
@@ -521,7 +526,7 @@ int32 CountPlanningRefusals(UWorld& World)
 
 struct FPlanningModeCheck
 {
-    enum class EStep { Ready, OneOff, Enable, DeleteSeed, Foundation, Storage, Blueprint, Ghost, Wireframe, Disable, Footprint,
+    enum class EStep { Ready, OneOff, Enable, DeleteSeed, Belt, Storage, Blueprint, Ghost, Wireframe, Disable, Footprint,
         NativeFoundation, Rebind, OldKey, NewOn, NewOff };
 
     FString Frames;
@@ -536,6 +541,7 @@ struct FPlanningModeCheck
     FStock Before, Cost, DepotBefore;
     TSet<FString> ObjectsBefore;
     TSubclassOf<UFGRecipe> StorageRecipe;
+    TSubclassOf<UFGRecipe> BeltRecipe;
 
     bool Finish(bool bPass, const TCHAR* Reason) const
     {
@@ -601,8 +607,11 @@ struct FPlanningModeCheck
             Fixture.Target = TEXT("blueprint");
             if (!Fixture.Prepare(World, Player, Character, false)) return Finish(false, TEXT("world fixture"));
             StorageRecipe = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_StorageContainerMk1.Recipe_StorageContainerMk1_C"));
-            if (!StorageRecipe || !IFileManager::Get().MakeDirectory(*Frames, true)) return Finish(false, TEXT("storage recipe or frames directory"));
+            BeltRecipe = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_ConveyorBeltMk1.Recipe_ConveyorBeltMk1_C"));
+            if (!StorageRecipe || !BeltRecipe || !IFileManager::Get().MakeDirectory(*Frames, true))
+                return Finish(false, TEXT("storage or belt recipe or frames directory"));
             AFGRecipeManager::Get(&World)->AddAvailableRecipe(StorageRecipe);
+            AFGRecipeManager::Get(&World)->AddAvailableRecipe(BeltRecipe);
             return Next(EStep::OneOff);
         }
         if (Step == EStep::Enable || Step == EStep::Disable || Step == EStep::OldKey || Step == EStep::NewOn || Step == EStep::NewOff)
@@ -623,7 +632,7 @@ struct FPlanningModeCheck
             Send(Player, EKeys::K, 1, true);
             if (Age < 6) return true;
             if (PlanningProjection(World, Pose)) return Finish(false, TEXT("one-off plan still overlaps visual fixture"));
-            return Next(EStep::Foundation);
+            return Next(EStep::Belt);
         }
         if (Step == EStep::Ghost || Step == EStep::Wireframe || Step == EStep::Footprint)
         {
@@ -662,9 +671,9 @@ struct FPlanningModeCheck
         }
 
         const bool bBlueprint = Step == EStep::Blueprint || Step == EStep::OneOff;
-        const bool bBlocked = Step == EStep::Foundation || Step == EStep::Storage;
+        const bool bBlocked = Step == EStep::Belt || Step == EStep::Storage;
         const bool bNative = Step == EStep::NativeFoundation;
-        const auto Recipe = Step == EStep::Storage ? StorageRecipe : Fixture.Recipe;
+        const auto Recipe = Step == EStep::Storage ? StorageRecipe : Step == EStep::Belt ? BeltRecipe : Fixture.Recipe;
         const FVector Aim = Fixture.Origin + FVector(Step == EStep::Blueprint ? 800 : 0, 0, 50);
         Player.SetControlRotation((Aim - Character.GetPawnViewLocation()).Rotation());
         if (Age == 1)
@@ -728,7 +737,7 @@ struct FPlanningModeCheck
         switch (Step)
         {
         case EStep::OneOff: return Next(EStep::Enable);
-        case EStep::Foundation: return Next(EStep::Storage);
+        case EStep::Belt: return Next(EStep::Storage);
         case EStep::Storage: return Next(EStep::Blueprint);
         case EStep::Blueprint: return Next(EStep::Ghost);
         default: return Next(EStep::Rebind);
@@ -1074,6 +1083,288 @@ struct FPlanningBlueprintCheck
         return ++Wait < 500 || Finish(false, TEXT("world timeout"));
     }
 };
+struct FBuildingShape
+{
+    TArray<TPair<FString, FTransform>> Meshes;
+    FBox Bounds{ForceInit};
+    int32 Inputs = 0;
+    int32 Outputs = 0;
+
+    bool Read(const AActor& Actor)
+    {
+        const auto* Settings = UFGFactorySettings::Get();
+        if (!Settings) return false;
+        const TInlineComponentArray<UStaticMeshComponent*> Components(&Actor);
+        const auto Add = [this](const UStaticMesh& Asset, const FTransform& World)
+        {
+            Meshes.Emplace(Asset.GetPathName(), World);
+            Bounds += Asset.GetBoundingBox().TransformBy(World);
+        };
+        for (const auto* Component : Components)
+        {
+            const UStaticMesh* Mesh = Component->GetStaticMesh();
+            if (!Component->IsRegistered() || !Component->IsVisible() || !IsValid(Mesh)) continue;
+            if (Component->ComponentHasTag(TEXT("ShadowArchitect.ProxyMesh"))) return false;
+            if (Mesh == Settings->mDefaultConveyorConnectionFrameMesh.Get() || Mesh == Settings->mDefaultPipeConnectionFrameMesh.Get())
+            {
+                for (const UMaterialInterface* Material = Component->GetMaterial(0); Material;)
+                {
+                    if (Material == Settings->mDefaultInputConnectionMaterial.Get()) { ++Inputs; break; }
+                    if (Material == Settings->mDefaultOutputConnectionMaterial.Get()) { ++Outputs; break; }
+                    const auto* Instance = Cast<UMaterialInstance>(Material);
+                    Material = Instance ? Instance->Parent.Get() : nullptr;
+                }
+                continue;
+            }
+            if (Mesh == Settings->mDefaultConveyorConnectionArrowMesh.Get() || Mesh == Settings->mDefaultPipeConnectionArrowMesh.Get()
+                || Mesh == Settings->mDefaultPowerConnectionMesh.Get() || Mesh == Settings->mDefaultAttachmentPointConnectionMesh.Get()
+                || Mesh == Settings->mClearanceMesh.Get()) continue;
+            if (const auto* Group = Cast<UInstancedStaticMeshComponent>(Component))
+            {
+                for (int32 Index = 0; Index < Group->GetInstanceCount(); ++Index)
+                {
+                    FTransform World;
+                    if (!Group->GetInstanceTransform(Index, World, true)) return false;
+                    Add(*Mesh, World);
+                }
+            }
+            else Add(*Mesh, Component->GetComponentTransform());
+        }
+        return !Meshes.IsEmpty() && Bounds.IsValid;
+    }
+
+    bool Matches(const FBuildingShape& Other) const
+    {
+        if (Meshes.Num() != Other.Meshes.Num() || Inputs != Other.Inputs || Outputs != Other.Outputs || !Bounds.Min.Equals(Other.Bounds.Min, 0.02)
+            || !Bounds.Max.Equals(Other.Bounds.Max, 0.02)) return false;
+        auto Remaining = Other.Meshes;
+        for (const auto& Mesh : Meshes)
+        {
+            const int32 Index = Remaining.IndexOfByPredicate([&Mesh](const auto& Candidate)
+                { return Candidate.Key == Mesh.Key && Candidate.Value.Equals(Mesh.Value, 0.002); });
+            if (Index == INDEX_NONE) return false;
+            Remaining.RemoveAtSwap(Index);
+        }
+        return true;
+    }
+};
+
+struct FBuildingPlanCheck
+{
+    FInterceptionCheck Fixture;
+    FString Snapshot, OutputSlot;
+    bool bReload = false;
+    int32 Target = 0;
+    int32 Age = 0;
+    int32 Wait = 0;
+    int32 BasePlans = INDEX_NONE;
+    TSubclassOf<UFGRecipe> Machine;
+    FStock InventoryBefore;
+    TSet<FString> BuildingsBefore;
+    FTransform Pose[2];
+    FBuildingShape Expected[2];
+    double InitialYaw = 0;
+
+    bool Finish(bool bPass, const TCHAR* Reason) const
+    {
+        UE_LOG(LogSaveCheckBuildingPlan, Display, TEXT("pass=%d reload=%d target=%d result=%s"), bPass, bReload, Target, Reason);
+        FPlatformMisc::RequestExit(false);
+        return false;
+    }
+
+    FString RecordedState(UWorld& World, UFGInventoryComponent& Inventory, const TArray<FRoofStackPlan>& Plans) const
+    {
+        if (Plans.Num() < 2 || (BasePlans >= 0 && Plans.Num() != BasePlans + 2)) return {};
+        TArray<FString> Materials;
+        for (const auto& Item : InventoryStock(Inventory))
+            Materials.Add(FString::Printf(TEXT("%s=%d"), *Item.Key->GetPathName(), Item.Value));
+        Materials.Sort();
+        auto Buildings = Fixture.BuildablePositions(World).Array();
+        Buildings.Sort();
+        FString Result = FString::Printf(TEXT("%s\nplans=%d\nmaterial=%s\nbuildings=%s\n"), *Fixture.Origin.ToString(),
+            Plans.Num(), *FString::Join(Materials, TEXT(";")), *FString::Join(Buildings, TEXT(";")));
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            const auto& Plan = Plans[Plans.Num() - 2 + Index];
+            const auto* View = PlanningProjection(World, Plan.Anchor);
+            FBuildingShape Shape;
+            if (!View || View->IsHidden() || !Shape.Read(*View) || Plan.Parts.Num() != 1
+                || (!bReload && (!Expected[Index].Matches(Shape) || !Pose[Index].Equals(Plan.Anchor, 0.002)))) return {};
+            UE_LOG(LogSaveCheckBuildingPlan, Display, TEXT("reload=%d part=%d id=%s class=%s pose=%s min=%s max=%s meshes=%d inputs=%d outputs=%d"), bReload,
+                Index, *Plan.Id.ToString(), *Plan.Parts[0].SourceClass, *Plan.Anchor.ToString(),
+                *Shape.Bounds.Min.ToString(), *Shape.Bounds.Max.ToString(), Shape.Meshes.Num(), Shape.Inputs, Shape.Outputs);
+            Result += FString::Printf(TEXT("%s|%s|%s|inputs=%d|outputs=%d\n"),
+                *Plan.Id.ToString(), *Plan.Parts[0].SourceClass, *Plan.Anchor.ToString(), Shape.Inputs, Shape.Outputs);
+            TArray<FString> Meshes;
+            for (const auto& Mesh : Shape.Meshes) Meshes.Add(Mesh.Key + TEXT("|") + Mesh.Value.ToString());
+            Meshes.Sort();
+            Result += FString::Join(Meshes, TEXT("\n")) + TEXT("\n");
+        }
+        UE_LOG(LogSaveCheckBuildingPlan, Display, TEXT("reload=%d materials=%d real_objects_in_fixture=%d"), bReload, Materials.Num(), Buildings.Num());
+        return Result;
+    }
+
+    bool Reload(UWorld& World, UFGInventoryComponent& Inventory, const TArray<FRoofStackPlan>& Plans)
+    {
+        FString Saved, Origin, Remainder;
+        if (!FFileHelper::LoadFileToString(Saved, *Snapshot) || !Saved.Split(TEXT("\n"), &Origin, &Remainder)
+            || !Fixture.Origin.InitFromString(Origin)) return Finish(false, TEXT("read fixture snapshot"));
+        const FString Actual = RecordedState(World, Inventory, Plans);
+        return Finish(Actual == Saved, TEXT("compare reloaded GUIDs, poses, meshes, inventory and real buildings"));
+    }
+
+    bool CheckUnavailableGeometry(UWorld& World, UFGBuildGunStateBuild& Build, AFGHologram& Preview) const
+    {
+        const auto CountRefusals = [&World]()
+        {
+            TArray<FChatMessageStruct> Messages;
+            if (auto* Chat = AFGChatManager::Get(&World)) Chat->GetReceivedChatMessages(Messages);
+            return Algo::CountIf(Messages, [](const FChatMessageStruct& Message)
+            {
+                return Message.MessageText.BuildSourceString() == TEXT("The building preview has no complete mesh geometry to place as a plan.");
+            });
+        };
+        const int32 Before = CountRefusals();
+        TArray<UMeshComponent*> Visible;
+        const TInlineComponentArray<UMeshComponent*> Components(&Preview);
+        for (auto* Mesh : Components)
+            if (Mesh->IsVisible())
+            {
+                Visible.Add(Mesh);
+                Mesh->SetVisibility(false);
+            }
+        Build.PrimaryFire_Implementation();
+        Build.PrimaryFireRelease_Implementation();
+        for (auto* Mesh : Visible) Mesh->SetVisibility(true);
+
+        TArray<FRoofStackPlan> Plans;
+        const int32 Refusals = CountRefusals() - Before;
+        const int32 AdditionalPlans = ReadRoofStackPlans(World, Plans) ? Plans.Num() - BasePlans - 1 : INDEX_NONE;
+        UE_LOG(LogSaveCheckBuildingPlan, Display, TEXT("geometry_unavailable=%d refusal_delta=%d plans_delta=%d"),
+            Visible.Num(), Refusals, AdditionalPlans);
+        return Visible.Num() > 0 && Refusals == 1 && AdditionalPlans == 0;
+    }
+
+    bool TickWorld(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character, UFGSaveSession& Session)
+    {
+        TArray<FRoofStackPlan> Plans;
+        auto& Inventory = *Character.GetInventory();
+        if (BasePlans == INDEX_NONE)
+        {
+            if (++Age < 35) return true;
+            if (!ReadRoofStackPlans(World, Plans)) return Finish(false, TEXT("read saved plans"));
+            if (bReload) return Reload(World, Inventory, Plans);
+            if (!OutputSlot.StartsWith(TEXT("SAQ_P04_")) || IFileManager::Get().FileExists(*Snapshot))
+                return Finish(false, TEXT("new P04 slot and snapshot required"));
+            FString Existing;
+            if (UFGSaveSystem::GetAbsolutePathForSaveGame(&World, OutputSlot, Existing))
+                return Finish(false, TEXT("test slot already exists"));
+            Fixture.Target = TEXT("foundation");
+            Machine = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_SmelterMk1.Recipe_SmelterMk1_C"));
+            if (!Machine || !FPlanningModeCheck::MappingIs(Player, EKeys::F8) || !Fixture.Prepare(World, Player, Character, false))
+                return Finish(false, TEXT("setup building fixture"));
+            AFGRecipeManager::Get(&World)->AddAvailableRecipe(Machine);
+            BasePlans = Plans.Num();
+            Fixture.Key(Player, EKeys::F8, IE_Pressed);
+            Age = 0;
+            return true;
+        }
+
+        ++Age;
+        if (Target == 2)
+        {
+            if (Age < 8) return true;
+            if (!ReadRoofStackPlans(World, Plans)) return Finish(false, TEXT("read plans after stowing gun"));
+            const FString State = RecordedState(World, Inventory, Plans);
+            const auto Buildings = Fixture.BuildablePositions(World);
+            if (!InventoryBefore.OrderIndependentCompareEqual(InventoryStock(Inventory))
+                || !Buildings.Difference(BuildingsBefore).IsEmpty() || !BuildingsBefore.Difference(Buildings).IsEmpty() || State.IsEmpty()
+                || !FFileHelper::SaveStringToFile(State, *Snapshot, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+                return Finish(false, TEXT("final pose, shape, inventory or real buildings"));
+            UE_LOG(LogSaveCheckBuildingPlan, Display, TEXT("new_plans=2 inventory_delta=0 real_objects_delta=0 save=%s"), *OutputSlot);
+            Session.SaveGame(OutputSlot, FOnSaveGameComplete::CreateLambda([](bool bOk, const FText& Error, void*)
+            {
+                UE_LOG(LogSaveCheckBuildingPlan, Display, TEXT("pass=%d reload=0 save=%d error=%s"), bOk, bOk, *Error.ToString());
+                FPlatformMisc::RequestExit(false);
+            }), nullptr);
+            return false;
+        }
+
+        if (Target == 0 && Age == 1) Fixture.Key(Player, EKeys::F8, IE_Released);
+        const FVector Aim = Fixture.Origin + FVector(Target == 0 ? -850 : 850, 0, 50);
+        Player.SetControlRotation((Aim - Character.GetPawnViewLocation()).Rotation());
+        const auto Recipe = Target == 0 ? Fixture.Recipe : Machine;
+        if (Age == 3) Character.HotKeyRecipe(Recipe);
+        auto* Gun = Character.GetBuildGun();
+        auto* Build = Gun && Gun->IsEquipped() ? Cast<UFGBuildGunStateBuild>(Gun->GetCurrentState()) : nullptr;
+        auto* Preview = Build ? Build->GetHologram() : nullptr;
+        if (Age == 13)
+        {
+            if (!Preview || Preview->IsHidden() || Preview->GetRecipe() != Recipe || PlanningIndicator().IsEmpty())
+                return Finish(false, TEXT("expected visible foundation or machine preview"));
+            InitialYaw = Preview->GetActorRotation().Yaw;
+            Preview->Scroll(Target == 0 ? 1 : 3);
+        }
+        if (Age == 16 && Target == 1 && (!Preview || !CheckUnavailableGeometry(World, *Build, *Preview)))
+            return Finish(false, TEXT("missing-geometry refusal"));
+        if (Age == 18)
+        {
+            if (!Preview || Preview->IsHidden() || !Expected[Target].Read(*Preview)
+                || FMath::IsNearlyZero(FMath::FindDeltaAngleDegrees(InitialYaw, Preview->GetActorRotation().Yaw), 0.1)
+                || (Target == 1 && Expected[Target].Meshes.Num() < 2)) return Finish(false, TEXT("rotated multi-mesh preview geometry"));
+            Pose[Target] = Preview->GetActorTransform();
+            UE_LOG(LogSaveCheckBuildingPlan, Display, TEXT("preview=%d yaw_before=%.1f pose=%s min=%s max=%s meshes=%d inputs=%d outputs=%d"), Target,
+                InitialYaw, *Pose[Target].ToString(), *Expected[Target].Bounds.Min.ToString(), *Expected[Target].Bounds.Max.ToString(),
+                Expected[Target].Meshes.Num(), Expected[Target].Inputs, Expected[Target].Outputs);
+            if (Target == 0)
+            {
+                InventoryBefore = InventoryStock(Inventory);
+                BuildingsBefore = Fixture.BuildablePositions(World);
+            }
+            Fixture.Key(Player, EKeys::LeftMouseButton, IE_Pressed);
+        }
+        if (Age == 20) Fixture.Key(Player, EKeys::LeftMouseButton, IE_Released);
+        if (Age < 30) return true;
+        if (!ReadRoofStackPlans(World, Plans) || Plans.Num() != BasePlans + Target + 1 || !Plans.Last().Id.IsValid()
+            || !Plans.Last().Anchor.Equals(Pose[Target], 0.002) || Plans.Last().Parts.Num() != 1 || !Preview
+            || Plans.Last().Parts[0].SourceClass != Preview->GetBuildClass()->GetPathName())
+            return Finish(false, TEXT("expected one plan matching the preview"));
+        ++Target;
+        Age = 0;
+        if (Target == 2 && !Character.UnequipBuildGun()) return Finish(false, TEXT("stow build gun"));
+        return true;
+    }
+
+    bool Tick()
+    {
+        if (GEngine)
+            for (const auto& Context : GEngine->GetWorldContexts())
+            {
+                auto* World = Context.World();
+                if (!World || !World->IsGameWorld() || !World->HasBegunPlay() || !World->GetMapName().Contains(TEXT("Persistent_Level"))) continue;
+                auto* Player = World->GetFirstPlayerController();
+                auto* Character = Player ? Cast<AFGCharacterPlayer>(Player->GetPawn()) : nullptr;
+                auto* Session = UFGSaveSession::Get(World);
+                if (!Character || !Character->GetInventory() || !Player->PlayerInput || !Session) continue;
+                if (BasePlans == INDEX_NONE && Age == 0) Session->SetAutoSaveEnabled(false);
+                return TickWorld(*World, *Player, *Character, *Session);
+            }
+        return ++Wait < 500 || Finish(false, TEXT("world timeout"));
+    }
+};
+#endif
+}
+
+FTickerDelegate MakeBuildingPlanCheck(FString Snapshot, FString OutputSlot, bool bReload)
+{
+#if !WITH_EDITOR
+    const auto Check = MakeShared<FBuildingPlanCheck>();
+    Check->Snapshot = MoveTemp(Snapshot);
+    Check->OutputSlot = MoveTemp(OutputSlot);
+    Check->bReload = bReload;
+    return FTickerDelegate::CreateLambda([Check](float) { return Check->Tick(); });
+#else
+    return FTickerDelegate::CreateLambda([](float) { return false; });
 #endif
 }
 

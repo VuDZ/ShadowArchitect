@@ -78,6 +78,7 @@ struct FShadowPlacement
     UPROPERTY(SaveGame) FTransform Transform;
     UPROPERTY(SaveGame) TArray<FShadowPart> Parts;
     UPROPERTY(SaveGame) FString BlueprintSourceProof;
+    UPROPERTY(SaveGame) FSoftClassPath BuildingRecipe;
     UPROPERTY(SaveGame) TArray<FShadowConveyorPort> ConveyorPorts;
     UPROPERTY(SaveGame) TArray<FShadowPipePort> PipePorts;
     UPROPERTY(SaveGame) TArray<FTransform> ConveyorFlowArrows;
@@ -95,6 +96,7 @@ struct FShadowAlignmentSegment
 };
 
 bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FText& Error);
+bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error);
 bool CaptureBlueprintGeometry(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts);
 FBox CalculateFootprint(const TArray<FShadowPart>& Parts);
 int32 FindShadowPartOnRay(const FShadowPlacement& Plan, const FVector& Start, const FVector& Delta, double& Limit);
@@ -214,6 +216,7 @@ private:
     AFGHologram* ActivePreview() const;
     bool AddCapturedPlan(FShadowPlacement Plan, FText& Result);
     void Place();
+    void PlaceBuilding(AFGHologram& Preview);
     void TogglePlanningMode();
     bool IsPlanningBuild(const UFGBuildGunStateBuild& State) const;
     void TogglePlacementSupport();

@@ -2,13 +2,18 @@
 #include "ShadowBlueprintSource.h"
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableConveyorBelt.h"
+#include "Buildables/FGBuildableManufacturer.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SplineMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "FGBlueprintSubsystem.h"
 #include "FGFactoryConnectionComponent.h"
+#include "FGFactorySettings.h"
 #include "FGPipeConnectionComponent.h"
+#include "FGRecipe.h"
 #include "Hologram/FGBlueprintHologram.h"
+#include "Hologram/FGFoundationHologram.h"
+#include "Materials/MaterialInstance.h"
 
 #define LOCTEXT_NAMESPACE "ShadowCapture"
 
@@ -20,26 +25,61 @@ bool Measurable(const FBox& Box)
         && Box.GetSize().GetMin() > UE_SMALL_NUMBER;
 }
 
-bool CapturePart(AFGBuildable& Source, USceneComponent& Root, const FTransform& Anchor, FShadowPart& Part, bool bCaptureMeshes)
+bool CaptureBuildingIndicator(const UStaticMeshComponent& Component, const FTransform& Anchor,
+    const UFGFactorySettings& Settings, FShadowPlacement& Placement)
+{
+    const UStaticMesh* Mesh = Component.GetStaticMesh();
+    const bool bConveyor = Mesh == Settings.mDefaultConveyorConnectionFrameMesh;
+    const bool bPipe = Mesh == Settings.mDefaultPipeConnectionFrameMesh;
+    if (!bConveyor && !bPipe)
+        return Mesh == Settings.mDefaultConveyorConnectionArrowMesh || Mesh == Settings.mDefaultPipeConnectionArrowMesh
+            || Mesh == Settings.mDefaultPowerConnectionMesh || Mesh == Settings.mDefaultAttachmentPointConnectionMesh
+            || Mesh == Settings.mClearanceMesh;
+
+    const FTransform InPlan = Component.GetComponentTransform().GetRelativeTransform(Anchor);
+    if (!InPlan.IsValid()) return true;
+    for (const UMaterialInterface* Material = Component.GetMaterial(0); Material;)
+    {
+        if (Material == Settings.mDefaultInputConnectionMaterial || Material == Settings.mDefaultOutputConnectionMaterial)
+        {
+            const bool bOutput = Material == Settings.mDefaultOutputConnectionMaterial;
+            if (bConveyor) Placement.ConveyorPorts.Add({ InPlan, bOutput });
+            else Placement.PipePorts.Add({ InPlan, bOutput ? EShadowPortDirection::Output : EShadowPortDirection::Input });
+            break;
+        }
+        if (bPipe && Material == Settings.mDefaultNeutralConnectionMaterial)
+        {
+            Placement.PipePorts.Add({ InPlan, EShadowPortDirection::Neutral });
+            break;
+        }
+        const auto* Instance = Cast<UMaterialInstance>(Material);
+        Material = Instance ? Instance->Parent.Get() : nullptr;
+    }
+    return true;
+}
+
+bool CapturePart(USceneComponent& Root, const FTransform& Anchor, FShadowPart& Part,
+    const AFGBuildable* BlueprintSource, bool bCaptureMeshes, FShadowPlacement* Building = nullptr)
 {
     const FTransform Frame = Root.GetComponentTransform();
-    Part.SourceClass = Source.GetClass()->GetPathName();
     Part.InPlan = Frame.GetRelativeTransform(Anchor);
     TArray<USceneComponent*> Components;
     Root.GetChildrenComponents(true, Components);
     Components.Add(&Root);
     FBox Bounds(ForceInit);
     bool bNeedsProxy = false;
+    const auto* Settings = Building ? UFGFactorySettings::Get() : nullptr;
     for (USceneComponent* Component : Components)
     {
         UMeshComponent* Visual = Cast<UMeshComponent>(Component);
         if (!IsValid(Visual) || !Visual->IsRegistered() || !Visual->IsVisible()) continue;
+        auto* Static = Cast<UStaticMeshComponent>(Visual);
+        if (Settings && Static && IsValid(Static->GetStaticMesh()) && CaptureBuildingIndicator(*Static, Anchor, *Settings, *Building)) continue;
         const FTransform InPart = Visual->GetComponentTransform().GetRelativeTransform(Frame);
         const FBox VisualBounds = Component->CalcBounds(InPart).GetBox();
         if (!Measurable(VisualBounds)) continue;
         Bounds += VisualBounds;
         if (!bCaptureMeshes) continue;
-        UStaticMeshComponent* Static = Cast<UStaticMeshComponent>(Visual);
         if (!Static || Static->IsA<USplineMeshComponent>() || !IsValid(Static->GetStaticMesh())
             || !Static->GetStaticMesh()->IsAsset())
         {
@@ -64,8 +104,10 @@ bool CapturePart(AFGBuildable& Source, USceneComponent& Root, const FTransform& 
             Mesh.InPart = InPart;
         }
     }
-    if (!Measurable(Bounds)) Bounds = Source.CalculateComponentsBoundingBoxInLocalSpace(true, false);
+    if (BlueprintSource && !Measurable(Bounds))
+        Bounds = BlueprintSource->CalculateComponentsBoundingBoxInLocalSpace(true, false);
     if (!Measurable(Bounds) || !Part.InPlan.IsValid()) return false;
+    if (!BlueprintSource && (bNeedsProxy || Part.Meshes.IsEmpty())) return false;
     if (bNeedsProxy) Part.Meshes.Reset();
     Part.BoundsCenter = Bounds.GetCenter();
     Part.BoundsSize = Bounds.GetSize();
@@ -186,7 +228,7 @@ bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& P
     {
         FShadowPart& Part = Parts.AddDefaulted_GetRef();
         if (!IsValid(Pair.Key.Get()) || !IsValid(Pair.Value.Get()) || !Pair.Value->IsRegistered()
-            || !CapturePart(*Pair.Key.Get(), *Pair.Value.Get(), Anchor, Part, Placement != nullptr))
+            || !CapturePart(*Pair.Value.Get(), Anchor, Part, Pair.Key.Get(), Placement != nullptr))
         {
             if (Error)
                 *Error = FText::Format(LOCTEXT("IncompletePreview", "Incomplete preview, no plan placed. Object: {Object}"),
@@ -200,6 +242,7 @@ bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& P
             }
             return false;
         }
+        Part.SourceClass = Pair.Key->GetClass()->GetPathName();
         if (Placement)
         {
             CaptureConveyorPorts(*Pair.Key.Get(), Part.InPlan, Placement->ConveyorPorts);
@@ -224,6 +267,45 @@ bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FTex
     Out.Transform = Preview.GetActorTransform();
     Out.Id = FGuid::NewGuid();
     Out.BlueprintSourceProof = GetBlueprintSourceProof(Preview);
+    return true;
+}
+
+bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
+{
+    const auto* Buildable = Cast<AFGBuildableHologram>(&Preview);
+    const auto BuildClass = Preview.GetBuildClass();
+    const auto Recipe = Preview.GetRecipe();
+    if (!Buildable || !BuildClass || !Recipe || (!Preview.IsA<AFGFoundationHologram>()
+        && !BuildClass->IsChildOf(AFGBuildableManufacturer::StaticClass())))
+    {
+        Error = NSLOCTEXT("ShadowPlanningMode", "Unsupported", "Planning mode cannot place this type yet. Turn it off to build.");
+        return false;
+    }
+    if (Buildable->IsInZoopBuildMode() || Preview.IsUpgrade())
+    {
+        Error = LOCTEXT("SingleBuildingMode", "Use the default placement mode for a single new building plan.");
+        return false;
+    }
+    if (Preview.IsHidden() || Preview.IsDisabled())
+    {
+        Error = LOCTEXT("BuildingPreviewUnavailable", "Aim the building preview at a surface before placing a plan.");
+        return false;
+    }
+    auto* Root = Preview.GetRootComponent();
+    const FTransform Anchor = Preview.GetActorTransform();
+    FShadowPart Part;
+    if (!IsValid(Root) || !Root->IsRegistered() || !Anchor.IsValid() || !CapturePart(*Root, Anchor, Part, nullptr, true, &Out))
+    {
+        Error = LOCTEXT("BuildingGeometryUnavailable", "The building preview has no complete mesh geometry to place as a plan.");
+        return false;
+    }
+
+    Part.SourceClass = BuildClass->GetPathName();
+    Out.BlueprintId = UFGRecipe::GetRecipeName(Recipe).ToString();
+    Out.BuildingRecipe = FSoftClassPath(Recipe.Get());
+    Out.Transform = Anchor;
+    Out.Id = FGuid::NewGuid();
+    Out.Parts.Add(MoveTemp(Part));
     return true;
 }
 

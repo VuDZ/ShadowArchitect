@@ -49,7 +49,7 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
             if (IsValid(Preview) && Preview == Plans->PlanBuildPreview.Get())
                 Plans->Notify(NSLOCTEXT("ShadowPlanningMode", "BuildPlan", "Turn off planning mode to build a saved plan."));
             else if (IsValid(Preview) && !Preview->IsA<AFGBlueprintHologram>())
-                Plans->Notify(NSLOCTEXT("ShadowPlanningMode", "Unsupported", "Planning mode places Blueprints only. Turn it off to build."));
+                Plans->PlaceBuilding(*Preview);
             else
                 Plans->Place();
         });

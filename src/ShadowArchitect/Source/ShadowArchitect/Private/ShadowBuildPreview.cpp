@@ -36,6 +36,11 @@ void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
         Notify(NSLOCTEXT("ShadowPlan", "SelectPlan", "Select a plan first."));
         return;
     }
+    if (!Plan->BuildingRecipe.IsNull())
+    {
+        Notify(LOCTEXT("SingleBuildingPlan", "Select this building in the Build Gun to construct it."));
+        return;
+    }
 
     APlayerController* PC = GetWorld()->GetFirstPlayerController();
     auto* Player = IsValid(PC) && PC->IsLocalController() ? Cast<AFGCharacterPlayer>(PC->GetPawn()) : nullptr;

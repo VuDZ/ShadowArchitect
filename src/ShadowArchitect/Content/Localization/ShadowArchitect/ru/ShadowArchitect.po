@@ -109,6 +109,10 @@ msgctxt "ShadowBuildPreview,CannotOpenPreview"
 msgid "Could not open the verified Blueprint preview."
 msgstr "Не удалось открыть предпросмотр проверенного чертежа."
 
+msgctxt "ShadowBuildPreview,SingleBuildingPlan"
+msgid "Select this building in the Build Gun to construct it."
+msgstr "Чтобы построить этот объект, выберите его в строительном меню."
+
 msgctxt "ShadowBuildPreview,PlanOutOfRange"
 msgid "Move within Build Gun range of the selected plan."
 msgstr "Подойдите ближе к выбранному плану."
@@ -128,6 +132,18 @@ msgstr "У объекта {Object} нет корневого компонент�
 msgctxt "ShadowCapture,PreviewNotReady"
 msgid "Blueprint preview has no object roots yet. Try again after it appears."
 msgstr "Объекты голограммы ещё не готовы. Дождитесь её появления и попробуйте ещё раз."
+
+msgctxt "ShadowCapture,SingleBuildingMode"
+msgid "Use the default placement mode for a single new building plan."
+msgstr "Для плана одной новой постройки выберите обычный режим размещения."
+
+msgctxt "ShadowCapture,BuildingPreviewUnavailable"
+msgid "Aim the building preview at a surface before placing a plan."
+msgstr "Наведите предпросмотр постройки на поверхность, чтобы разместить план."
+
+msgctxt "ShadowCapture,BuildingGeometryUnavailable"
+msgid "The building preview has no complete mesh geometry to place as a plan."
+msgstr "У предпросмотра постройки нет полной геометрии для размещения плана."
 
 msgctxt "ShadowControls,ReadyWithCommand"
 msgid "Ready. {Count} saved {Count}|plural(zero=plans,one=plan,two=plans,few=plans,many=plans,other=plans). Place with {Command}."
@@ -454,8 +470,8 @@ msgid "Planning mode is available in single-player only."
 msgstr "Режим планирования доступен в одиночной игре."
 
 msgctxt "ShadowPlanningMode,Unsupported"
-msgid "Planning mode places Blueprints only. Turn it off to build."
-msgstr "В режиме планирования можно размещать только чертежи. Выключите его, чтобы строить."
+msgid "Planning mode cannot place this type yet. Turn it off to build."
+msgstr "Этот тип пока нельзя разместить в режиме планирования. Выключите режим, чтобы строить."
 
 msgctxt "ShadowRoofStack,AimAtRoof"
 msgid "Aim at the top of a flat metal roof or concrete 1 m slab."
