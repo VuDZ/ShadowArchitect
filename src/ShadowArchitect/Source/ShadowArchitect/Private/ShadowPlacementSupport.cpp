@@ -2,10 +2,13 @@
 #include "ShadowAlignmentGeometry.h"
 #include "Buildables/FGBuildableFoundation.h"
 #include "Equipment/FGBuildGunBuild.h"
+#include "FGPipeConnectionComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Hologram/FGBlueprintHologram.h"
+#include "Hologram/FGFoundationHologram.h"
 #include "Hologram/FGPassthroughHologram.h"
 #include "Hologram/FGPipelineHologram.h"
+#include "Hologram/FGPipelineJunctionHologram.h"
 #include "Patching/NativeHookManager.h"
 #include "Subsystem/SubsystemActorManager.h"
 
@@ -16,7 +19,11 @@ FDelegateHandle TraceHook;
 FDelegateHandle ValidHitHook;
 FDelegateHandle PositionHook;
 FDelegateHandle PipeValidHitHook;
+FDelegateHandle PipeCompatibleConnectionHook;
+FDelegateHandle PipeConnectionHook;
 FDelegateHandle HoleValidHitHook;
+FDelegateHandle JunctionValidHitHook;
+FDelegateHandle JunctionSnapHook;
 
 AShadowPlanSubsystem* LocalPlacementPlans(UWorld* World)
 {
@@ -58,14 +65,34 @@ void AShadowPlanSubsystem::InstallPlacementSupportHooks()
                 PlansActor->TracePlacementSupport(*Blueprint, *Player, Gun->GetBuildGunRange(), Hit);
             else if (auto* Pipe = Cast<AFGPipelineHologram>(Preview); Pipe && PlansActor->IsPlanningBuild(*Build))
                 PlansActor->TracePipeHoleSupport(*Pipe, *Player, Gun->GetBuildGunRange(), Hit);
-            else if (PlansActor->IsPlanningBuild(*Build) && IsPipeFloorHolePreview(*Preview))
-                PlansActor->TraceHoleFoundationSupport(static_cast<AFGPassthroughHologram&>(*Preview), *Player, Gun->GetBuildGunRange(), Hit);
+            else if (auto* Junction = Cast<AFGPipelineJunctionHologram>(Preview); Junction && PlansActor->IsPlanningBuild(*Build))
+                PlansActor->TracePipeJunctionSupport(*Junction, *Player, Gun->GetBuildGunRange(), Hit);
+            else if (PlansActor->IsPlanningBuild(*Build) && (Preview->IsA<AFGFoundationHologram>() || IsPipeFloorHolePreview(*Preview)))
+                PlansActor->TraceFoundationSupport(static_cast<AFGBuildableHologram&>(*Preview), *Player, Gun->GetBuildGunRange(), Hit);
         });
 
+    JunctionValidHitHook = SUBSCRIBE_UOBJECT_METHOD(AFGPipeAttachmentHologram, IsValidHitResult,
+        [](auto& Scope, const AFGPipeAttachmentHologram* Preview, const FHitResult& Hit)
+        {
+            if (!IsInGameThread() || !IsPlanSupportHit(Hit)) return;
+            const auto* Plans = LocalPlacementPlans(Preview->GetWorld());
+            if (IsValid(Plans) && Plans->IsPlanningMode() && Plans->JunctionSnapPreview.Get() == Preview
+                && Plans->JunctionSnapView.Get() == Hit.GetActor()) Scope.Override(true);
+        });
+    JunctionSnapHook = SUBSCRIBE_UOBJECT_METHOD(AFGPipeAttachmentHologram, TrySnapToActor,
+        [](auto& Scope, AFGPipeAttachmentHologram* Preview, const FHitResult& Hit)
+        {
+            if (!IsInGameThread() || !IsPlanSupportHit(Hit)) return;
+            const auto* Plans = LocalPlacementPlans(Preview->GetWorld());
+            if (IsValid(Plans) && Plans->IsPlanningMode() && Plans->JunctionSnapPreview.Get() == Preview
+                && Plans->JunctionSnapView.Get() == Hit.GetActor() && Preview->SetActorTransform(Plans->JunctionPose))
+                Scope.Override(true);
+        });
     HoleValidHitHook = SUBSCRIBE_UOBJECT_METHOD(AFGBuildableHologram, IsValidHitResult,
         [](auto& Scope, const AFGBuildableHologram* Preview, const FHitResult& Hit)
         {
-            if (!IsInGameThread() || !Hit.bBlockingHit || !Hit.GetActor() || !Preview->IsA<AFGPassthroughHologram>()) return;
+            if (!IsInGameThread() || !Hit.bBlockingHit || !Hit.GetActor()
+                || (!Preview->IsA<AFGPassthroughHologram>() && !Preview->IsA<AFGFoundationHologram>())) return;
             const auto* PlansActor = LocalPlacementPlans(Preview->GetWorld());
             if (IsValid(PlansActor) && PlansActor->HoleSnapPreview.Get() == Preview && PlansActor->HoleFoundationTarget.Get() == Hit.GetActor())
                 Scope.Override(true);
@@ -79,6 +106,21 @@ void AShadowPlanSubsystem::InstallPlacementSupportHooks()
                 && PlansActor->PipeSnapTargets.ContainsByPredicate([&Hit](const auto& Target) { return Target.Actor.Get() == Hit.GetActor(); }))
                 Scope.Override(true);
         });
+    const auto ResolveSocket = [](auto& Scope, UFGPipeConnectionComponentBase* Connection, const FVector& Location,
+        const AActor* HitActor, float Radius, const TSet<UFGPipeConnectionComponentBase*>& Ignored)
+    {
+        if (!IsInGameThread() || !IsValid(Connection) || !IsValid(HitActor)) return;
+        const auto* Preview = Cast<AFGPipelineHologram>(Connection->GetOwner());
+        const auto* Plans = Preview ? LocalPlacementPlans(Preview->GetWorld()) : nullptr;
+        if (!IsValid(Plans) || !Plans->IsPlanningMode() || Plans->PipeSnapPreview.Get() != Preview) return;
+        const auto* Target = Plans->PipeSnapTargets.FindByPredicate([HitActor](const auto& Entry)
+            { return Entry.Actor.Get() == HitActor && Entry.Socket.IsValid(); });
+        auto* Socket = Target ? Target->Socket.Get() : nullptr;
+        if (Socket && !Ignored.Contains(Socket) && Plans->IsPlannedPipeSocketFree(Target->Plan, Target->Port)
+            && FVector::DistSquared(Location, Socket->GetConnectorLocation()) <= FMath::Square(double(Radius))) Scope.Override(Socket);
+    };
+    PipeCompatibleConnectionHook = SUBSCRIBE_METHOD(UFGPipeConnectionComponentBase::FindCompatibleOverlappingConnection, ResolveSocket);
+    PipeConnectionHook = SUBSCRIBE_METHOD(UFGPipeConnectionComponentBase::FindOverlappingConnection, ResolveSocket);
     ValidHitHook = SUBSCRIBE_UOBJECT_METHOD(AFGBlueprintHologram, IsValidHitResult,
         [](auto& Scope, const AFGBlueprintHologram*, const FHitResult& Hit)
         {
@@ -107,6 +149,10 @@ void AShadowPlanSubsystem::RemovePlacementSupportHooks()
 #if !WITH_EDITOR
     UNSUBSCRIBE_UOBJECT_METHOD(AFGBlueprintHologram, PostHologramPlacement, PositionHook);
     UNSUBSCRIBE_UOBJECT_METHOD(AFGBlueprintHologram, IsValidHitResult, ValidHitHook);
+    UNSUBSCRIBE_UOBJECT_METHOD(AFGPipeAttachmentHologram, TrySnapToActor, JunctionSnapHook);
+    UNSUBSCRIBE_UOBJECT_METHOD(AFGPipeAttachmentHologram, IsValidHitResult, JunctionValidHitHook);
+    UNSUBSCRIBE_METHOD(UFGPipeConnectionComponentBase::FindOverlappingConnection, PipeConnectionHook);
+    UNSUBSCRIBE_METHOD(UFGPipeConnectionComponentBase::FindCompatibleOverlappingConnection, PipeCompatibleConnectionHook);
     UNSUBSCRIBE_UOBJECT_METHOD(AFGPipelineHologram, IsValidHitResult, PipeValidHitHook);
     UNSUBSCRIBE_UOBJECT_METHOD(AFGBuildableHologram, IsValidHitResult, HoleValidHitHook);
     UNSUBSCRIBE_METHOD(AFGBuildGun::TraceForBuilding, TraceHook);

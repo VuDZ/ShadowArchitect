@@ -501,6 +501,30 @@ msgctxt "ShadowPlan,PipeHoleChanged"
 msgid "A planned pipe floor hole moved or its port is already used. Aim at the hole again."
 msgstr "Проход для трубы перемещён или его порт уже занят. Наведите трубу на проход заново."
 
+msgctxt "ShadowPipeJunction,StraightPipeRequired"
+msgid "Aim the junction at a straight section of a visible planned pipe."
+msgstr "Наведите тройник на прямой участок видимой запланированной трубы."
+
+msgctxt "ShadowPlanningControls,PlanningFoundationSupport"
+msgid "Built or planned foundations"
+msgstr "Реальные и запланированные фундаменты"
+
+msgctxt "ShadowPlanningControls,PlanningPipeSupport"
+msgid "Pipe ports and floor holes, including plans"
+msgstr "Порты и отверстия для труб, в том числе на планах"
+
+msgctxt "ShadowPlanningControls,PlanningJunctionSupport"
+msgid "Straight section of a planned pipe"
+msgstr "Прямой участок запланированной трубы"
+
+msgctxt "ShadowPlanningControls,PlanningSnapLabel"
+msgid "Snaps to"
+msgstr "Привязка"
+
+msgctxt "ShadowPlanningControls,PlanningSnapView"
+msgid "Show Ghost or Wireframe to snap to plans"
+msgstr "Для привязки к планам включите «Голограмму» или «Контуры»"
+
 msgctxt "ShadowRoofStack,AimAtRoof"
 msgid "Aim at the top of a flat metal roof or concrete 1 m slab."
 msgstr "Наведитесь на верх плоской металлической крыши или бетонной плиты 1 м."

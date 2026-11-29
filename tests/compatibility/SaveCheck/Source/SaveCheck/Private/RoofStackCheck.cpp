@@ -145,6 +145,13 @@ bool ReadRoofStackPlans(UWorld& World, TArray<FRoofStackPlan>& Out)
     const auto* HolePlan = Join ? FindFProperty<FStructProperty>(Join->Struct, TEXT("HolePlan")) : nullptr;
     const auto* HolePart = Join ? FindFProperty<FIntProperty>(Join->Struct, TEXT("HolePart")) : nullptr;
     const auto* Upper = Join ? FindFProperty<FBoolProperty>(Join->Struct, TEXT("bUpper")) : nullptr;
+    const auto* SocketLinks = Part ? FindFProperty<FArrayProperty>(Part->Struct, TEXT("PipeSocketLinks")) : nullptr;
+    const auto* SocketLink = SocketLinks ? CastField<FStructProperty>(SocketLinks->Inner) : nullptr;
+    const auto* SocketTarget = SocketLink ? FindFProperty<FStructProperty>(SocketLink->Struct, TEXT("Plan")) : nullptr;
+    const auto* Branch = FindFProperty<FStructProperty>(Record->Struct, TEXT("PipeBranch"));
+    const auto* BranchHost = Branch ? FindFProperty<FStructProperty>(Branch->Struct, TEXT("Plan")) : nullptr;
+    const auto* BranchPosition = Branch ? FindFProperty<FStructProperty>(Branch->Struct, TEXT("Position")) : nullptr;
+    const auto* BranchExtent = Branch ? FindFProperty<FStructProperty>(Branch->Struct, TEXT("HalfExtent")) : nullptr;
     if (!Id || !Anchor || !Name || !Proof || !Relative || !Source || !Center || !Size) return false;
     Out.Reset();
     FScriptArrayHelper Records(Plans, Plans->ContainerPtrToValuePtr<void>(*It));
@@ -156,6 +163,13 @@ bool ReadRoofStackPlans(UWorld& World, TArray<FRoofStackPlan>& Out)
         Plan.Anchor = *Anchor->ContainerPtrToValuePtr<FTransform>(Entry);
         Plan.Name = Name->GetPropertyValue_InContainer(Entry);
         Plan.SourceProof = Proof->GetPropertyValue_InContainer(Entry);
+        if (BranchHost && BranchPosition && BranchExtent)
+        {
+            const auto* Data = Branch->ContainerPtrToValuePtr<void>(Entry);
+            Plan.PipeBranchHost = *BranchHost->ContainerPtrToValuePtr<FGuid>(Data);
+            Plan.PipeBranchCenter = *BranchPosition->ContainerPtrToValuePtr<FVector>(Data);
+            Plan.PipeBranchExtent = *BranchExtent->ContainerPtrToValuePtr<FVector>(Data);
+        }
         FScriptArrayHelper PartRecords(Parts, Parts->ContainerPtrToValuePtr<void>(Entry));
         for (int32 PartIndex = 0; PartIndex < PartRecords.Num(); ++PartIndex)
         {
@@ -173,6 +187,12 @@ bool ReadRoofStackPlans(UWorld& World, TArray<FRoofStackPlan>& Out)
                     Plan.Parts.Last().PipeJoins.Add({ *HolePlan->ContainerPtrToValuePtr<FGuid>(Data),
                         HolePart->GetPropertyValue_InContainer(Data), Upper->GetPropertyValue_InContainer(Data) });
                 }
+            }
+            if (SocketTarget)
+            {
+                FScriptArrayHelper Links(SocketLinks, SocketLinks->ContainerPtrToValuePtr<void>(PartRecord));
+                for (int32 Link = 0; Link < Links.Num(); ++Link)
+                    Plan.Parts.Last().PipeSocketTargets.Add(*SocketTarget->ContainerPtrToValuePtr<FGuid>(Links.GetRawPtr(Link)));
             }
         }
     }

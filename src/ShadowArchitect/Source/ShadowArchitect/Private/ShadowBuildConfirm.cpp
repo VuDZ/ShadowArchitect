@@ -10,6 +10,7 @@
 #include "HAL/PlatformFileManager.h"
 #include "Hologram/FGBlueprintHologram.h"
 #include "Hologram/FGConveyorBeltHologram.h"
+#include "Hologram/FGFoundationHologram.h"
 #include "Hologram/FGPassthroughHologram.h"
 #include "Hologram/FGPipelineHologram.h"
 #include "Patching/NativeHookManager.h"
@@ -27,6 +28,7 @@ FDelegateHandle PlanningPressHook;
 FDelegateHandle PlanningReleaseHook;
 FDelegateHandle PlanningBeltHook;
 FDelegateHandle PlanningPipeHook;
+FDelegateHandle PlanningZoopHook;
 FDelegateHandle PlanningCostHook;
 
 AShadowPlanSubsystem* LocalPlans(UWorld* World)
@@ -47,7 +49,7 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
             auto* Plans = LocalPlans(State->GetWorld());
             if (!IsValid(Plans)) return;
             Plans->PlanningPress.Reset();
-            Plans->bForwardSplineRelease = false;
+            Plans->bForwardPlanningRelease = false;
             if (!Plans->IsPlanningBuild(*State)) return;
 
             Plans->PlanningPress = State;
@@ -62,8 +64,8 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
                 const int32 End = Belt->GetCurrentBuildStep() == ESplineHologramBuildStep::SHBS_FindStart ? 0 : 1;
                 if (!Belt->IsHidden() && !Belt->IsDisabled() && !Belt->IsUpgrade() && PlanningBeltPort(*Belt, End))
                 {
-                    Plans->PlanningSpline = Belt;
-                    Plans->bForwardSplineRelease = true;
+                    Plans->PlanningPreview = Belt;
+                    Plans->bForwardPlanningRelease = true;
                     return;
                 }
                 Scope.Cancel();
@@ -74,12 +76,20 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
             {
                 if (!Pipe->IsHidden() && !Pipe->IsDisabled() && !Pipe->IsUpgrade())
                 {
-                    Plans->PlanningSpline = Pipe;
-                    Plans->bForwardSplineRelease = true;
+                    Plans->PlanningPreview = Pipe;
+                    Plans->bForwardPlanningRelease = true;
                     return;
                 }
                 Scope.Cancel();
                 Plans->Notify(NSLOCTEXT("ShadowCapture", "PipePreviewUnavailable", "Aim the pipe preview at a valid surface or pipe connection."));
+                return;
+            }
+            if (auto* Foundation = Cast<AFGFoundationHologram>(Preview);
+                Foundation && Foundation->IsInZoopBuildMode() && !Foundation->IsHidden()
+                && !Foundation->IsDisabled() && !Foundation->IsUpgrade())
+            {
+                Plans->PlanningPreview = Foundation;
+                Plans->bForwardPlanningRelease = true;
                 return;
             }
             Scope.Cancel();
@@ -99,12 +109,12 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
             // A press owned by planning mode must stay consumed even if the mode was toggled before release.
             const bool bPlanningPress = Plans->PlanningPress.Get() == State;
             const bool bActive = Plans->IsPlanningBuild(*State);
-            const bool bForward = bActive && bPlanningPress && Plans->bForwardSplineRelease
-                && Plans->PlanningSpline.IsValid() && Plans->PlanningSpline.Get() == State->GetHologram();
+            const bool bForward = bActive && bPlanningPress && Plans->bForwardPlanningRelease
+                && Plans->PlanningPreview.IsValid() && Plans->PlanningPreview.Get() == State->GetHologram();
             if (bPlanningPress)
             {
                 Plans->PlanningPress.Reset();
-                Plans->bForwardSplineRelease = false;
+                Plans->bForwardPlanningRelease = false;
             }
             if (!bForward && (bPlanningPress || bActive)) Scope.Cancel();
         });
@@ -112,18 +122,29 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
         {
             if (!IsInGameThread()) return;
             auto* Plans = LocalPlans(Preview->GetWorld());
-            if (!IsValid(Plans) || !Plans->IsPlanningMode() || Plans->PlanningSpline.Get() != Preview) return;
+            if (!IsValid(Plans) || !Plans->IsPlanningMode() || Plans->PlanningPreview.Get() != Preview) return;
             if (!Scope(Preview, bRelease)) return;
             Scope.Override(false);
             Plans->PlaceSpline(*Preview);
         };
     PlanningBeltHook = SUBSCRIBE_UOBJECT_METHOD(AFGConveyorBeltHologram, DoMultiStepPlacement, FinishSpline);
     PlanningPipeHook = SUBSCRIBE_UOBJECT_METHOD(AFGPipelineHologram, DoMultiStepPlacement, FinishSpline);
+    PlanningZoopHook = SUBSCRIBE_UOBJECT_METHOD(AFGBuildableHologram, DoMultiStepPlacement,
+        [](auto& Scope, AFGBuildableHologram* Preview, bool bRelease)
+        {
+            if (!IsInGameThread() || !Preview->IsA<AFGFoundationHologram>()) return;
+            auto* Plans = LocalPlans(Preview->GetWorld());
+            if (!IsValid(Plans) || !Plans->IsPlanningMode() || Plans->PlanningPreview.Get() != Preview) return;
+            if (!Scope(Preview, bRelease)) return;
+            Scope.Override(false);
+            Plans->PlaceBuilding(*Preview);
+            Plans->ResetPlanningPreview(*Preview);
+        });
     PlanningCostHook = SUBSCRIBE_METHOD_AFTER(AFGHologram::ValidatePlacementAndCost,
         [](AFGHologram* Preview, UFGInventoryComponent*)
         {
             if (!IsInGameThread() || (!Preview->IsA<AFGConveyorBeltHologram>() && !Preview->IsA<AFGPipelineHologram>()
-                && !Preview->IsA<AFGPassthroughHologram>())) return;
+                && !Preview->IsA<AFGPassthroughHologram>() && !Preview->IsA<AFGFoundationHologram>())) return;
             auto* Plans = LocalPlans(Preview->GetWorld());
             if (!IsValid(Plans) || !Plans->IsPlanningMode() || Plans->CurrentPreview() != Preview) return;
             TArray<TSubclassOf<UFGConstructDisqualifier>> Reasons;
@@ -196,6 +217,7 @@ void AShadowPlanSubsystem::RemovePlanConstructionHooks()
     UNSUBSCRIBE_METHOD(AFGPlayerState::Native_OnBlueprintConstructed, ConstructedHook);
     UNSUBSCRIBE_METHOD(UFGBuildGunStateBuild::Server_ConstructHologram, ConstructHook);
     UNSUBSCRIBE_METHOD(AFGHologram::ValidatePlacementAndCost, PlanningCostHook);
+    UNSUBSCRIBE_UOBJECT_METHOD(AFGBuildableHologram, DoMultiStepPlacement, PlanningZoopHook);
     UNSUBSCRIBE_UOBJECT_METHOD(AFGPipelineHologram, DoMultiStepPlacement, PlanningPipeHook);
     UNSUBSCRIBE_UOBJECT_METHOD(AFGConveyorBeltHologram, DoMultiStepPlacement, PlanningBeltHook);
     UNSUBSCRIBE_UOBJECT_METHOD(UFGBuildGunStateBuild, PrimaryFireRelease_Implementation, PlanningReleaseHook);

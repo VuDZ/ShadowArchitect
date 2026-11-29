@@ -7,6 +7,9 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "Hologram/FGBlueprintHologram.h"
+#include "Hologram/FGFoundationHologram.h"
+#include "Hologram/FGPipelineHologram.h"
+#include "Hologram/FGPipelineJunctionHologram.h"
 #include "Slate/SGameLayerManager.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBorder.h"
@@ -165,7 +168,8 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
         return true;
     }
 
-    const bool bBlueprint = IsValid(Cast<AFGBlueprintHologram>(CurrentPreview()));
+    const auto* Preview = CurrentPreview();
+    const bool bBlueprint = IsValid(Cast<AFGBlueprintHologram>(Preview));
     const FGuid TargetId = Views.IsEmpty() ? FGuid() : FindPlanUnderCrosshair();
     const auto* Target = TargetId.IsValid()
         ? Plans.FindByPredicate([&TargetId](const auto& Plan) { return Plan.Id == TargetId; }) : nullptr;
@@ -187,6 +191,21 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
         Rows.Add({ MoveTemp(Action), Key.IsEmpty() ? LOCTEXT("Unassigned", "Unassigned") : Key });
     };
     if (bModeActive) AddBinding(LOCTEXT("ExitPlanningMode", "Exit planning mode"), TEXT("ShadowArchitect.PlanningMode"));
+    bool bHasSnapHint = false;
+    if (bModeActive && IsValid(Preview))
+    {
+        FText SupportHint;
+        if (Preview->IsA<AFGFoundationHologram>() || IsPipeFloorHolePreview(*Preview))
+            SupportHint = LOCTEXT("PlanningFoundationSupport", "Built or planned foundations");
+        else if (Preview->IsA<AFGPipelineHologram>())
+            SupportHint = LOCTEXT("PlanningPipeSupport", "Pipe ports and floor holes, including plans");
+        else if (Preview->IsA<AFGPipelineJunctionHologram>())
+            SupportHint = LOCTEXT("PlanningJunctionSupport", "Straight section of a planned pipe");
+        bHasSnapHint = !SupportHint.IsEmpty();
+        if (bHasSnapHint)
+            Rows.Add({ LOCTEXT("PlanningSnapLabel", "Snaps to"), ViewMode == EShadowView::Footprint
+                ? LOCTEXT("PlanningSnapView", "Show Ghost or Wireframe to snap to plans") : MoveTemp(SupportHint) });
+    }
 
     if (!bHasPlanControls)
     {
@@ -210,10 +229,13 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
         return true;
     }
 
-    Rows.Add({ LOCTEXT("SupportModeLabel", "Support"), bUsePlanSupport
-        ? LOCTEXT("WorldAndPlans", "World and plans") : LOCTEXT("WorldOnly", "World only") });
+    if (!bHasSnapHint)
+    {
+        Rows.Add({ LOCTEXT("SupportModeLabel", "Support"), bUsePlanSupport
+            ? LOCTEXT("WorldAndPlans", "World and plans") : LOCTEXT("WorldOnly", "World only") });
+    }
     if (bBlueprint && ActivePreview()) AddBinding(LOCTEXT("Place", "Place plan"), TEXT("ShadowArchitect.Place"));
-    AddBinding(LOCTEXT("ToggleSupport", "Switch support"), TEXT("ShadowArchitect.PlacementSupport"));
+    if (!bHasSnapHint) AddBinding(LOCTEXT("ToggleSupport", "Switch support"), TEXT("ShadowArchitect.PlacementSupport"));
     if (Target || PlanMenu || AlignmentPlan.IsValid())
         AddBinding(LOCTEXT("OpenMenu", "Plan menu"), TEXT("ShadowArchitect.OpenPlanMenu"));
     if (Target) Rows.Add({ LOCTEXT("AimedPlanLabel", "Under the crosshair"), FText::AsCultureInvariant(Target->BlueprintId) });

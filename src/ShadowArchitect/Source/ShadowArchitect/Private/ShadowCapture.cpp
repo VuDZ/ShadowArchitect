@@ -20,6 +20,7 @@
 #include "Hologram/FGFoundationHologram.h"
 #include "Hologram/FGPassthroughHologram.h"
 #include "Hologram/FGPipelineHologram.h"
+#include "Hologram/FGPipelineJunctionHologram.h"
 #include "Materials/MaterialInstance.h"
 #include "UObject/UnrealType.h"
 
@@ -121,7 +122,8 @@ bool CaptureBuildingIndicator(const UStaticMeshComponent& Component, const FTran
 }
 
 bool CapturePart(USceneComponent& Root, const FTransform& Anchor, FShadowPart& Part,
-    const AFGBuildable* BlueprintSource, bool bCaptureMeshes, FShadowPlacement* Building = nullptr, bool bPipe = false)
+    const AFGBuildable* BlueprintSource, bool bCaptureMeshes, FShadowPlacement* Building = nullptr,
+    bool bPipe = false, bool bZoopBase = false)
 {
     const FTransform Frame = Root.GetComponentTransform();
     Part.InPlan = Frame.GetRelativeTransform(Anchor);
@@ -131,11 +133,19 @@ bool CapturePart(USceneComponent& Root, const FTransform& Anchor, FShadowPart& P
     FBox Bounds(ForceInit);
     bool bNeedsProxy = false;
     const auto* Settings = Building ? UFGFactorySettings::Get() : nullptr;
+    TSet<UStaticMesh*> PipeTemplates;
+    if (bPipe)
+        for (const auto* Component : Components)
+            if (const auto* Segment = Cast<USplineMeshComponent>(Component); Segment && Segment->IsRegistered() && Segment->IsVisible())
+                PipeTemplates.Add(Segment->GetStaticMesh());
     for (USceneComponent* Component : Components)
     {
         UMeshComponent* Visual = Cast<UMeshComponent>(Component);
-        if (!IsValid(Visual) || !Visual->IsRegistered() || !Visual->IsVisible()) continue;
+        if (!IsValid(Visual) || !Visual->IsRegistered() || (!Visual->IsVisible() && !bZoopBase)) continue;
         auto* Static = Cast<UStaticMeshComponent>(Visual);
+        if (bZoopBase && Cast<UInstancedStaticMeshComponent>(Static)) continue;
+        // The hologram also carries an undeformed copy of the pipe mesh at its root.
+        if (bPipe && Static && !Static->IsA<USplineMeshComponent>() && PipeTemplates.Contains(Static->GetStaticMesh())) continue;
         if (Settings && Static && IsValid(Static->GetStaticMesh()) && CaptureBuildingIndicator(*Static, Anchor, *Settings, *Building)) continue;
         const FTransform InPart = Visual->GetComponentTransform().GetRelativeTransform(Frame);
         const FBox VisualBounds = Component->CalcBounds(InPart).GetBox();
@@ -175,7 +185,7 @@ bool CapturePart(USceneComponent& Root, const FTransform& Anchor, FShadowPart& P
         Bounds = BlueprintSource->CalculateComponentsBoundingBoxInLocalSpace(true, false);
     if (!Measurable(Bounds) || !Part.InPlan.IsValid()) return false;
     if (bCaptureMeshes && bPipe && (bNeedsProxy || Part.SplineMeshes.IsEmpty())) return false;
-    if (!BlueprintSource && (bNeedsProxy || Part.Meshes.IsEmpty())) return false;
+    if (!BlueprintSource && (bNeedsProxy || (Part.Meshes.IsEmpty() && Part.SplineMeshes.IsEmpty()))) return false;
     if (bNeedsProxy) Part.Meshes.Reset();
     Part.BoundsCenter = Bounds.GetCenter();
     Part.BoundsSize = Bounds.GetSize();
@@ -385,12 +395,14 @@ bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
         ? Cast<AFGBuildablePassthrough>(BuildClass->GetDefaultObject()) : nullptr;
     const bool bPipeHole = IsPipeHole(Hole);
     if (!Buildable || !BuildClass || !Recipe || (!Preview.IsA<AFGFoundationHologram>()
-        && !bPipeHole && !BuildClass->IsChildOf(AFGBuildableManufacturer::StaticClass())))
+        && !bPipeHole && !Preview.IsA<AFGPipelineJunctionHologram>()
+        && !BuildClass->IsChildOf(AFGBuildableManufacturer::StaticClass())))
     {
         Error = NSLOCTEXT("ShadowPlanningMode", "Unsupported", "Planning mode cannot place this type yet. Turn it off to build.");
         return false;
     }
-    if (Buildable->IsInZoopBuildMode() || Preview.IsUpgrade())
+    const bool bZoop = Preview.IsA<AFGFoundationHologram>() && Buildable->IsInZoopBuildMode();
+    if ((!bZoop && Buildable->IsInZoopBuildMode()) || Preview.IsUpgrade())
     {
         Error = LOCTEXT("SingleBuildingMode", "Use the default placement mode for a single new building plan.");
         return false;
@@ -416,7 +428,7 @@ bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
         }
     }
     else if (IsValid(Root) && Root->IsRegistered() && Anchor.IsValid())
-        bCaptured = CapturePart(*Root, Anchor, Part, nullptr, true, &Out);
+        bCaptured = CapturePart(*Root, Anchor, Part, nullptr, true, &Out, false, bZoop);
     if (!bCaptured || !Anchor.IsValid())
     {
         Error = LOCTEXT("BuildingGeometryUnavailable", "The building preview has no complete mesh geometry to place as a plan.");
@@ -428,8 +440,33 @@ bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
     Out.BuildingRecipe = FSoftClassPath(Recipe.Get());
     Out.Transform = Anchor;
     Out.Id = FGuid::NewGuid();
-    Out.Parts.Add(MoveTemp(Part));
+    if (!bZoop) Out.Parts.Add(MoveTemp(Part));
+    else
+    {
+        Out.Parts.Add(Part);
+        for (const auto& Instance : Buildable->GetZoopInstanceTransforms())
+        {
+            if (!Instance.IsValid()) return false;
+            if (Instance.Equals(FTransform::Identity, 0.01)) continue;
+            auto& Tile = Out.Parts.Add_GetRef(Part);
+            Tile.InPlan = Part.InPlan * Instance;
+        }
+    }
     return true;
+}
+
+void RemoveRigidPipeTemplates(FShadowPlacement& Plan)
+{
+    for (auto& Part : Plan.Parts)
+    {
+        if (Part.SplineMeshes.IsEmpty() || Part.Meshes.IsEmpty()) continue;
+        const auto* Class = FSoftClassPath(Part.SourceClass).ResolveClass();
+        if ((!Class || !Class->IsChildOf(AFGBuildablePipeline::StaticClass())) && !Part.SourceClass.Contains(TEXT("/Pipeline/"))) continue;
+        Part.Meshes.RemoveAll([&Part](const auto& Mesh)
+        {
+            return Part.SplineMeshes.ContainsByPredicate([&Mesh](const auto& Segment) { return Segment.Asset == Mesh.Asset; });
+        });
+    }
 }
 
 bool FShadowSplineMesh::IsValid() const
@@ -506,6 +543,14 @@ AFGBuildablePassthrough* PlanningPipeHole(const AFGPipelineHologram& Preview, in
     return Snaps.IsValidIndex(Index) ? Cast<AFGBuildablePassthrough>(Item->GetObjectPropertyValue(Snaps.GetRawPtr(Index))) : nullptr;
 }
 
+UFGPipeConnectionComponentBase* PlanningPipeConnection(const AFGPipelineHologram& Preview, int32 Index, bool bSnapped)
+{
+    const auto* Property = FindFProperty<FObjectPropertyBase>(AFGPipelineHologram::StaticClass(),
+        bSnapped ? TEXT("mSnappedConnectionComponents") : TEXT("mConnectionComponents"));
+    if (!Property || Index < 0 || Index >= Property->ArrayDim) return nullptr;
+    return Cast<UFGPipeConnectionComponentBase>(Property->GetObjectPropertyValue_InContainer(&Preview, Index));
+}
+
 bool CapturePipe(AFGPipelineHologram& Preview, FShadowPlacement& Out, FText& Error)
 {
     Error = LOCTEXT("PipeShapeUnavailable", "The pipe preview has no complete shape or supports to place as a plan.");
@@ -519,10 +564,20 @@ bool CapturePipe(AFGPipelineHologram& Preview, FShadowPlacement& Out, FText& Err
     auto& Part = Out.Parts.AddDefaulted_GetRef();
     if (!CapturePart(*Root, Anchor, Part, nullptr, true, &Out, true)) return false;
     Part.SourceClass = Class->GetPathName();
+    Out.PipePorts.Reset();
     for (int32 Index = 0; Index < 2; ++Index)
     {
         const auto* Hole = PlanningPipeHole(Preview, Index);
-        if (!IsPipeHole(Hole)) continue;
+        if (!IsPipeHole(Hole))
+        {
+            const auto* Port = PlanningPipeConnection(Preview, Index, false);
+            if (IsValid(Port) && !IsValid(PlanningPipeConnection(Preview, Index, true)))
+            {
+                const FTransform Pose(Port->GetConnectorNormal().Rotation(), Port->GetConnectorLocation());
+                Out.PipePorts.Add({ Pose.GetRelativeTransform(Anchor), EShadowPortDirection::Neutral, true });
+            }
+            continue;
+        }
         const auto Point = Spline->GetLocationAtDistanceAlongSpline(Index == 0 ? 0 : Spline->GetSplineLength(), ESplineCoordinateSpace::World);
         const bool bUpper = Hole->GetActorTransform().InverseTransformPosition(Point).Z >= 0;
         Part.PipeJoins.Add({ {}, INDEX_NONE, FSoftObjectPath(Hole), bUpper });

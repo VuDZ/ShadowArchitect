@@ -21,6 +21,7 @@ struct FRoofStackPart
     FTransform Relative;
     FBox Bounds;
     TArray<FRoofStackPipeJoin> PipeJoins;
+    TArray<FGuid> PipeSocketTargets;
 };
 
 struct FRoofStackPlan
@@ -30,6 +31,9 @@ struct FRoofStackPlan
     FString Name;
     FString SourceProof;
     TArray<FRoofStackPart> Parts;
+    FGuid PipeBranchHost;
+    FVector PipeBranchCenter = FVector::ZeroVector;
+    FVector PipeBranchExtent = FVector::ZeroVector;
 
     TOptional<FVector> RoofPoint() const;
 };

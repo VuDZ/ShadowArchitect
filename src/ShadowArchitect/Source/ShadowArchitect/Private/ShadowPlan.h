@@ -12,9 +12,12 @@
 class AFGBlueprintHologram;
 class AFGConveyorBeltHologram;
 class AFGBuildablePassthrough;
+class AFGBuildable;
 class AFGBuildableFoundation;
 class AFGPassthroughHologram;
+class AFGBuildableHologram;
 class AFGPipelineHologram;
+class AFGPipelineJunctionHologram;
 class AFGSplineHologram;
 class AFGHologram;
 class FShadowAlignmentGuide;
@@ -27,6 +30,7 @@ class IFileHandle;
 class UFGBuildGunStateBuild;
 class UFGBlueprintDescriptor;
 class UFGFactoryConnectionComponent;
+class UFGPipeConnectionComponentBase;
 class UMaterialInterface;
 class UStaticMesh;
 class UStaticMeshComponent;
@@ -78,6 +82,14 @@ struct FShadowPipeJoin
 };
 
 USTRUCT()
+struct FShadowPipeSocketLink
+{
+    GENERATED_BODY()
+    UPROPERTY(SaveGame) FGuid Plan;
+    UPROPERTY(SaveGame) int32 Port = INDEX_NONE;
+};
+
+USTRUCT()
 struct FShadowPart
 {
     GENERATED_BODY()
@@ -89,6 +101,7 @@ struct FShadowPart
     UPROPERTY(SaveGame) TArray<FShadowSplineMesh> SplineMeshes;
     UPROPERTY(SaveGame) float PipeHoleThickness = 0;
     UPROPERTY(SaveGame) TArray<FShadowPipeJoin> PipeJoins;
+    UPROPERTY(SaveGame) TArray<FShadowPipeSocketLink> PipeSocketLinks;
 };
 
 USTRUCT()
@@ -113,6 +126,17 @@ struct FShadowPipePort
     GENERATED_BODY()
     UPROPERTY(SaveGame) FTransform InPlan;
     UPROPERTY(SaveGame) EShadowPortDirection Direction = EShadowPortDirection::Neutral;
+    UPROPERTY(SaveGame) bool bPlanningSocket = false;
+};
+
+USTRUCT()
+struct FShadowPipeBranch
+{
+    GENERATED_BODY()
+    UPROPERTY(SaveGame) FGuid Plan;
+    UPROPERTY(SaveGame) int32 Part = INDEX_NONE;
+    UPROPERTY(SaveGame) FVector Position = FVector::ZeroVector;
+    UPROPERTY(SaveGame) FVector HalfExtent = FVector::ZeroVector;
 };
 
 USTRUCT()
@@ -128,6 +152,7 @@ struct FShadowPlacement
     UPROPERTY(SaveGame) FSoftClassPath BuildingRecipe;
     UPROPERTY(SaveGame) TArray<FShadowConveyorPort> ConveyorPorts;
     UPROPERTY(SaveGame) TArray<FShadowPipePort> PipePorts;
+    UPROPERTY(SaveGame) FShadowPipeBranch PipeBranch;
     UPROPERTY(SaveGame) TArray<FTransform> ConveyorFlowArrows;
 };
 
@@ -147,7 +172,10 @@ bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error);
 bool CaptureBelt(AFGConveyorBeltHologram& Preview, FShadowPlacement& Out, FText& Error);
 UFGFactoryConnectionComponent* PlanningBeltPort(const AFGConveyorBeltHologram& Preview, int32 Index);
 bool CapturePipe(AFGPipelineHologram& Preview, FShadowPlacement& Out, FText& Error);
+void RemoveRigidPipeTemplates(FShadowPlacement& Plan);
+void CutPipeForJunction(FShadowPlacement& Host, const FShadowPipeBranch& Branch);
 AFGBuildablePassthrough* PlanningPipeHole(const AFGPipelineHologram& Preview, int32 Index);
+UFGPipeConnectionComponentBase* PlanningPipeConnection(const AFGPipelineHologram& Preview, int32 Index, bool bSnapped);
 bool IsPipeFloorHolePreview(const AFGHologram& Preview);
 bool CaptureBlueprintGeometry(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts);
 FBox CalculateFootprint(const TArray<FShadowPart>& Parts);
@@ -231,19 +259,25 @@ private:
     UPROPERTY(Config) FInputChord BuildPreviewChord;
     EShadowView ViewMode = EShadowView::Ghost;
     bool bPlanningMode = false;
-    bool bForwardSplineRelease = false;
+    bool bForwardPlanningRelease = false;
     TWeakObjectPtr<UFGBuildGunStateBuild> PlanningPress;
-    TWeakObjectPtr<AFGSplineHologram> PlanningSpline;
+    TWeakObjectPtr<AFGHologram> PlanningPreview;
     struct FPipeSnapTarget
     {
         FGuid Plan;
         int32 Part = INDEX_NONE;
-        TWeakObjectPtr<AFGBuildablePassthrough> Actor;
+        TWeakObjectPtr<AFGBuildable> Actor;
+        int32 Port = INDEX_NONE;
+        TWeakObjectPtr<UFGPipeConnectionComponentBase> Socket;
     };
     TArray<FPipeSnapTarget> PipeSnapTargets;
     TWeakObjectPtr<AFGPipelineHologram> PipeSnapPreview;
     TWeakObjectPtr<AFGBuildableFoundation> HoleFoundationTarget;
-    TWeakObjectPtr<AFGPassthroughHologram> HoleSnapPreview;
+    TWeakObjectPtr<AFGBuildableHologram> HoleSnapPreview;
+    TWeakObjectPtr<AFGPipelineJunctionHologram> JunctionSnapPreview;
+    TWeakObjectPtr<AShadowProjection> JunctionSnapView;
+    FShadowPipeBranch JunctionSnap;
+    FTransform JunctionPose;
     bool bUsePlanSupport = false;
     TWeakObjectPtr<AFGBlueprintHologram> SupportGeometryPreview;
     TWeakObjectPtr<UFGBlueprintDescriptor> SupportGeometrySource;
@@ -269,6 +303,7 @@ private:
     void Restore();
     bool ShowPlan(const FShadowPlacement& Plan, FShadowProjectionProfile* Profile = nullptr);
     bool BuildView(AShadowProjection& View, const FShadowPlacement& Plan, EShadowView Mode, FShadowProjectionProfile* Profile) const;
+    bool RefreshPipeView(const FGuid& Id);
     void ClearViews();
     void BindControls();
     void StartPlanningControls();
@@ -283,6 +318,8 @@ private:
     void Place();
     void PlaceBuilding(AFGHologram& Preview);
     void PlaceSpline(AFGSplineHologram& Preview);
+    void ResetPlanningPreview(AFGHologram& Preview);
+    void ResetNativePlanningPreview(AFGHologram& Preview);
     void TogglePlanningMode();
     bool IsPlanningBuild(const UFGBuildGunStateBuild& State) const;
     void TogglePlacementSupport();
@@ -290,13 +327,16 @@ private:
     static void RemovePlacementSupportHooks();
     void TracePlacementSupport(AFGBlueprintHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
     void TracePipeHoleSupport(AFGPipelineHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
-    void TraceHoleFoundationSupport(AFGPassthroughHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
+    void TraceFoundationSupport(AFGBuildableHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
+    void TracePipeJunctionSupport(AFGPipelineJunctionHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
+    bool CapturePlannedPipeJunction(AFGPipelineJunctionHologram& Preview, FShadowPlacement& Plan, FText& Error) const;
     void ClearPipeSnapTargets();
     void RefreshPipeSnapTargets();
     void ClearHoleFoundationTarget();
-    bool ResolvePlannedPipeJoins(FShadowPlacement& Placement) const;
+    bool ResolvePlannedPipeJoins(FShadowPlacement& Placement, const AFGPipelineHologram& Preview) const;
     void DetachExternalPipeJoins(const FGuid& PlanId);
     bool IsPipeHoleSideFree(const FGuid& Id, int32 Part, bool bUpper) const;
+    bool IsPlannedPipeSocketFree(const FGuid& Id, int32 Port) const;
     void PlaceBlueprintOnRoof(const FGuid& Id);
     void SelectNext();
     void SelectPlanUnderCrosshair();

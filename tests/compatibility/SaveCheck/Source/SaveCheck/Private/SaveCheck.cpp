@@ -22,7 +22,8 @@ FTickerDelegate MakeBeltPlanCheck(FString Snapshot, FString OutputSlot, bool bRe
 FTickerDelegate MakeBuildInterceptionCheck(FString Target, bool bIntercept);
 FTickerDelegate MakePlanningModeCheck(FString Frames, bool bRestart);
 FTickerDelegate MakePlanningPipeCheck(FString Frames, bool bSeed);
-FTickerDelegate MakePipeFloorCheck(FString Frames, FString OutputSlot, bool bSeed, bool bWithoutHole, bool bDirect, bool bReload);
+FTickerDelegate MakePipeFloorCheck(FString Frames, FString OutputSlot, bool bSeed, bool bWithoutHole, bool bDirect, bool bReload, bool bJunction);
+FTickerDelegate MakePlanningZoopCheck();
 FTickerDelegate MakeKeybindingCheck(FString Mode);
 FTickerDelegate MakeMenuCheck(FString OutputDir);
 FTickerDelegate MakeLocalizationCheck(FString Directory, TArray<FString> Languages, bool bKeepLanguage,
@@ -240,16 +241,22 @@ public:
         }
         FString MenuFrames;
         FString PipeFloorFrames;
+        if (FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPlanningZoop")))
+        {
+            Handle = FTSTicker::GetCoreTicker().AddTicker(MakePlanningZoopCheck(), 0.12f);
+            return;
+        }
         if (FParse::Value(FCommandLine::Get(), TEXT("SaveCheckPipeFloor="), PipeFloorFrames))
         {
             const bool bSeed = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPipeFloorSeed"));
             const bool bWithoutHole = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPipeFloorNoHole"));
             const bool bDirect = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPipeFloorDirect"));
             const bool bReload = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPipeFloorReload"));
+            const bool bJunction = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPipeJunction"));
             FString OutputSlot;
             FParse::Value(FCommandLine::Get(), TEXT("SaveCheckWrite="), OutputSlot);
             Handle = FTSTicker::GetCoreTicker().AddTicker(
-                MakePipeFloorCheck(MoveTemp(PipeFloorFrames), MoveTemp(OutputSlot), bSeed, bWithoutHole, bDirect, bReload), 0.12f);
+                MakePipeFloorCheck(MoveTemp(PipeFloorFrames), MoveTemp(OutputSlot), bSeed, bWithoutHole, bDirect || bJunction, bReload, bJunction), 0.12f);
             return;
         }
         FString BeltSnapshot;

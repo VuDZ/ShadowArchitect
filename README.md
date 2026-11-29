@@ -6,10 +6,10 @@ Shadow Architect is a single-player Satisfactory mod for laying out factories wi
 
 ## Features
 
-- **Planning mode.** Press F8 to place Blueprints, single foundations, production machines, conveyor belts, pipes, and pipe floor holes as plans. F7 captures the current Blueprint in either mode. Planning uses no construction materials.
-- **Conveyors and pipes.** Conveyor plans preserve their curves and show travel direction. Pipe plans preserve bends and connections to both sides of a floor hole. Pipe floor holes can snap to a built or planned foundation. Open conveyor and pipe ports display the game's connection markers.
+- **Planning mode.** Press F8 to place Blueprints, foundations, production machines, conveyor belts, and pipes as plans. Use Zoop to plan a row of foundations in one action. F7 captures the current Blueprint in either mode. Planning uses no construction materials.
+- **Conveyors and pipes.** Conveyor plans preserve their curves and show travel direction. Pipe plans preserve bends and connections on both sides of a floor hole. Snap pipes to open ports and place a junction on a straight section of planned pipe. Open conveyor and pipe ports display the game's connection markers.
 - **Display modes.** Switch between Ghost, Wireframe, and Footprint. Hide all plans when you want a clear view of the factory.
-- **Alignment.** Snap Blueprints to supported planned roofs and slabs, see overlaps while placing, and use guides for roof height and adjacent foundations.
+- **Alignment.** Snap foundations and pipe floor holes to built or planned foundations. Snap Blueprints to supported planned roofs and slabs, see overlaps while placing, and use guides for roof height and adjacent foundations.
 - **Editing.** Pick plans under the crosshair, highlight the selected plan, move or delete it, and clear visible plans with confirmation. The F6 menu and configurable keybindings give access to these actions.
 - **Build from a plan.** Open the stock Build Gun preview at a saved Blueprint's pose and confirm construction with the game's usual placement and material checks.
 - **Save persistence and languages.** Saved projections can be viewed after their source Blueprints are renamed or removed. The interface follows the game's language and includes English and Russian.

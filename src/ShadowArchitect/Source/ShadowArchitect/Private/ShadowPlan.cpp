@@ -15,6 +15,7 @@
 #include "Hologram/FGBlueprintHologram.h"
 #include "Hologram/FGConveyorBeltHologram.h"
 #include "Hologram/FGPipelineHologram.h"
+#include "Hologram/FGPipelineJunctionHologram.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
@@ -157,16 +158,43 @@ bool AShadowPlanSubsystem::BuildView(AShadowProjection& View, const FShadowPlace
     FShadowProjectionProfile* Profile) const
 {
     if (!ProxyCube) return false;
+    TOptional<FShadowPlacement> CutPlan;
+    if (Mode != EShadowView::Footprint
+        && Plan.Parts.ContainsByPredicate([](const auto& Part) { return !Part.SplineMeshes.IsEmpty(); }))
+        for (const auto& Entry : Plans)
+        {
+            if (Entry.PipeBranch.Plan != Plan.Id) continue;
+            if (!CutPlan.IsSet()) CutPlan.Emplace(Plan);
+            CutPipeForJunction(CutPlan.GetValue(), Entry.PipeBranch);
+        }
+    const auto& Shape = CutPlan.IsSet() ? CutPlan.GetValue() : Plan;
     switch (Mode)
     {
     case EShadowView::Ghost:
-        return ShadowMaterial && View.Build(Plan, *ProxyCube, *ShadowMaterial, Profile);
+        return ShadowMaterial && View.Build(Shape, *ProxyCube, *ShadowMaterial, Profile);
     case EShadowView::Wireframe:
-        return View.BuildWireframe(Plan, *ProxyCube, Profile);
+        return View.BuildWireframe(Shape, *ProxyCube, Profile);
     case EShadowView::Footprint:
         return ShadowMaterial && View.BuildFootprint(Plan, *ProxyCube, *ShadowMaterial, Profile);
     }
     return false;
+}
+
+bool AShadowPlanSubsystem::RefreshPipeView(const FGuid& Id)
+{
+    const auto* Plan = Plans.FindByPredicate([&Id](const auto& Entry) { return Entry.Id == Id; });
+    if (!Plan) return false;
+    const auto Old = Views.FindRef(Id);
+    Views.Remove(Id);
+    if (!ShowPlan(*Plan))
+    {
+        if (Old.IsValid()) Views.Add(Id, Old);
+        return false;
+    }
+    if (Selected == Id)
+        if (auto* View = Views.FindRef(Id).Get()) View->SetSelectionMarker(CalculateFootprint(Plan->Parts));
+    if (Old.IsValid()) Old->Destroy();
+    return true;
 }
 
 void AShadowPlanSubsystem::Place()
@@ -180,13 +208,15 @@ void AShadowPlanSubsystem::PlaceBuilding(AFGHologram& Preview)
 {
     FText Result;
     FShadowPlacement Plan;
-    if (CaptureBuilding(Preview, Plan, Result)) AddCapturedPlan(MoveTemp(Plan), Result);
+    auto* Junction = Cast<AFGPipelineJunctionHologram>(&Preview);
+    const bool bCaptured = Junction ? CapturePlannedPipeJunction(*Junction, Plan, Result) : CaptureBuilding(Preview, Plan, Result);
+    if (bCaptured) AddCapturedPlan(MoveTemp(Plan), Result);
     Notify(Result);
 }
 
 void AShadowPlanSubsystem::PlaceSpline(AFGSplineHologram& Preview)
 {
-    bForwardSplineRelease = false;
+    bForwardPlanningRelease = false;
     FText Result;
     FShadowPlacement Plan;
     const bool bPipe = Preview.IsA<AFGPipelineHologram>();
@@ -195,21 +225,40 @@ void AShadowPlanSubsystem::PlaceSpline(AFGSplineHologram& Preview)
         : CaptureBelt(static_cast<AFGConveyorBeltHologram&>(Preview), Plan, Result);
     if (bCaptured)
     {
-        if (!bPipe || ResolvePlannedPipeJoins(Plan)) AddCapturedPlan(MoveTemp(Plan), Result);
+        if (!bPipe || ResolvePlannedPipeJoins(Plan, static_cast<AFGPipelineHologram&>(Preview))) AddCapturedPlan(MoveTemp(Plan), Result);
         else Result = LOCTEXT("PipeHoleChanged", "A planned pipe floor hole moved or its port is already used. Aim at the hole again.");
     }
     Notify(Result);
+    ResetPlanningPreview(Preview);
+}
 
-    // Finish the native step notification before resetting its live preview for the next belt.
+void AShadowPlanSubsystem::ResetPlanningPreview(AFGHologram& Preview)
+{
+    bForwardPlanningRelease = false;
+    // Let the native Build Gun finish the current click before resetting its stage.
     GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this,
-        [this, Spline = TWeakObjectPtr<AFGSplineHologram>(&Preview)]
+        [this, Finished = TWeakObjectPtr<AFGHologram>(&Preview)]
         {
-            auto* Current = Spline.Get();
-            if (!Current || PlanningSpline.Get() != Current) return;
-            Current->ResetBuildSteps();
-            PlanningSpline.Reset();
+            auto* Current = Finished.Get();
+            if (!Current || PlanningPreview.Get() != Current) return;
+            ResetNativePlanningPreview(*Current);
+            PlanningPreview.Reset();
             ClearPipeSnapTargets();
         }));
+}
+
+void AShadowPlanSubsystem::ResetNativePlanningPreview(AFGHologram& Preview)
+{
+    if (auto* Spline = Cast<AFGSplineHologram>(&Preview))
+    {
+        Spline->ResetBuildSteps();
+        return;
+    }
+    const auto* Player = GetWorld()->GetFirstPlayerController();
+    auto* Character = Player ? Cast<AFGCharacterPlayer>(Player->GetPawn()) : nullptr;
+    auto* Gun = Character ? Character->GetBuildGun() : nullptr;
+    auto* State = Gun && Gun->IsEquipped() ? Cast<UFGBuildGunStateBuild>(Gun->GetCurrentState()) : nullptr;
+    if (State && State->GetHologram() == &Preview) State->SecondaryFire_Implementation();
 }
 
 void AShadowPlanSubsystem::TogglePlanningMode()
@@ -222,9 +271,9 @@ void AShadowPlanSubsystem::TogglePlanningMode()
     bPlanningMode = !bPlanningMode;
     if (!bPlanningMode)
     {
-        if (auto* Spline = PlanningSpline.Get()) Spline->ResetBuildSteps();
-        PlanningSpline.Reset();
-        bForwardSplineRelease = false;
+        if (auto* Preview = PlanningPreview.Get()) ResetNativePlanningPreview(*Preview);
+        PlanningPreview.Reset();
+        bForwardPlanningRelease = false;
         ClearPipeSnapTargets();
         ClearHoleFoundationTarget();
     }
@@ -262,17 +311,27 @@ bool AShadowPlanSubsystem::AddCapturedPlan(FShadowPlacement Plan, FText& Result)
         Result = LOCTEXT("RenderFailed", "Could not render the snapshot. Check the mesh/material and log.");
         return false;
     }
-    SetSelectedPlan(&Plan);
+    const auto& Stored = Plans.Add_GetRef(MoveTemp(Plan));
+    const FGuid Host = Stored.PipeBranch.Plan;
+    if (Host.IsValid() && !RefreshPipeView(Host))
+    {
+        const FGuid Id = Stored.Id;
+        if (auto* View = Views.FindRef(Id).Get()) View->Destroy();
+        Views.Remove(Id);
+        Plans.Pop();
+        Result = LOCTEXT("RenderFailed", "Could not render the snapshot. Check the mesh/material and log.");
+        return false;
+    }
+    SetSelectedPlan(&Stored);
     const FFormatNamedArguments Arguments{
-        { TEXT("Blueprint"), FText::AsCultureInvariant(Plan.BlueprintId) },
+        { TEXT("Blueprint"), FText::AsCultureInvariant(Stored.BlueprintId) },
         { TEXT("Id"), FText::AsCultureInvariant(Selected.ToString()) },
-        { TEXT("Count"), Plan.Parts.Num() }
+        { TEXT("Count"), Stored.Parts.Num() }
     };
     Result = FText::Format(bVisible
         ? LOCTEXT("Placed", "Placed {Blueprint} [{Id}], {Count} {Count}|plural(zero=objects,one=object,two=objects,few=objects,many=objects,other=objects).")
         : LOCTEXT("PlacedHidden", "Placed {Blueprint} [{Id}], {Count} {Count}|plural(zero=objects,one=object,two=objects,few=objects,many=objects,other=objects). Plans are hidden."),
         Arguments);
-    Plans.Add(MoveTemp(Plan));
     return true;
 }
 
@@ -336,8 +395,13 @@ bool AShadowPlanSubsystem::TryMovePlan(const FGuid& Id)
         Notify(LOCTEXT("MoveFailed", "Cannot move plan."));
         return false;
     }
-    if (!Plan->Transform.Equals(Target, 0.01)) DetachExternalPipeJoins(Id);
+    const bool bMoved = !Plan->Transform.Equals(Target, 0.01);
+    const FGuid OldHost = Plan->PipeBranch.Plan;
+    const bool bHadCuts = bMoved && Plans.ContainsByPredicate([&Id](const auto& Entry) { return Entry.PipeBranch.Plan == Id; });
+    if (bMoved) DetachExternalPipeJoins(Id);
     Plan->Transform = Target;
+    if (bMoved && OldHost.IsValid()) RefreshPipeView(OldHost);
+    if (bHadCuts) RefreshPipeView(Id);
     Notify(FText::Format(LOCTEXT("Moved", "Moved {Blueprint} [{Id}] to {Position} cm"),
         FFormatNamedArguments{
             { TEXT("Blueprint"), FText::AsCultureInvariant(Plan->BlueprintId) },
@@ -359,8 +423,10 @@ void AShadowPlanSubsystem::DeletePlan(const FGuid& Id)
     if (AlignmentPlan == Id) ClearAlignmentGuide();
     if (auto View = Views.FindRef(Id); View.IsValid()) View->Destroy();
     Views.Remove(Id);
+    const FGuid OldHost = Plans[Index].PipeBranch.Plan;
     Plans.RemoveAt(Index);
     DetachExternalPipeJoins(Id);
+    if (OldHost.IsValid()) RefreshPipeView(OldHost);
     Notify(FText::Format(LOCTEXT("Removed", "Removed plan [{Id}]."),
         FFormatNamedArguments{{ TEXT("Id"), FText::AsCultureInvariant(Id.ToString()) }}));
     if (Selected == Id) SetSelectedPlan(nullptr);
@@ -485,13 +551,16 @@ void AShadowPlanSubsystem::Restore()
     ClearViews();
     Profile.Sample(TEXT("cleared"));
     int32 FailedPlans = 0;
-    for (const FShadowPlacement& Plan : Plans)
+    for (FShadowPlacement& Plan : Plans)
+    {
+        RemoveRigidPipeTemplates(Plan);
         if (!ShowPlan(Plan, Profile.Enabled()))
         {
             ++FailedPlans;
             UE_LOG(LogShadowArchitect, Warning, TEXT("Could not display plan %s (schema %d)"),
                 *Plan.Id.ToString(), Plan.SchemaVersion);
         }
+    }
     Profile.Finish(ViewMode, FailedPlans == 0, FailedPlans);
 }
 
