@@ -45,6 +45,14 @@ struct FShadowPart
 };
 
 USTRUCT()
+struct FShadowConveyorPort
+{
+    GENERATED_BODY()
+    UPROPERTY(SaveGame) FTransform InPlan;
+    UPROPERTY(SaveGame) bool bOutput = false;
+};
+
+USTRUCT()
 struct FShadowPlacement
 {
     GENERATED_BODY()
@@ -54,6 +62,7 @@ struct FShadowPlacement
     UPROPERTY(SaveGame) FTransform Transform;
     UPROPERTY(SaveGame) TArray<FShadowPart> Parts;
     UPROPERTY(SaveGame) FString BlueprintSourceProof;
+    UPROPERTY(SaveGame) TArray<FShadowConveyorPort> ConveyorPorts;
 };
 
 // Alignment geometry belongs to the current viewport, outside the save data.
@@ -108,8 +117,9 @@ private:
     FBox LocalPlanBounds{ForceInit};
     bool BuildParts(const FShadowPlacement& Plan, UStaticMesh& Cube,
         UMaterialInterface& MeshMaterial, UMaterialInterface& ProxyMaterial, FShadowProjectionProfile* Profile);
+    void AddConveyorPorts(const TArray<FShadowConveyorPort>& Ports, FShadowProjectionProfile* Profile);
     void AddMesh(UStaticMesh& Asset, UMaterialInterface& Material, const FTransform& Relative,
-        FShadowProjectionProfile* Profile, bool bProxy = false, const TArray<FTransform>* Instances = nullptr);
+        FShadowProjectionProfile* Profile, FName Tag = NAME_None, const TArray<FTransform>* Instances = nullptr);
 };
 
 UCLASS()
@@ -165,6 +175,7 @@ private:
     TWeakObjectPtr<UFGBuildGunStateBuild> ClosingBuildState;
     TWeakObjectPtr<UFGBlueprintDescriptor> ClosingBuildSource;
     bool bConfirmingPlanBuild = false;
+    bool bPlanBuildSucceeded = false;
     FTimerHandle InputRetry;
     TSharedPtr<FShadowPlanningControls> PlanningControls;
     void Restore();
@@ -207,6 +218,7 @@ private:
     void OpenPlanMenu();
     void ClosePlanMenu();
     bool IsPlanMenuOpen() const;
+    FString PendingPlanMoveName() const;
     void RequestClearInView();
     void CloseClearInView();
     bool ConfirmPendingPlanMove();

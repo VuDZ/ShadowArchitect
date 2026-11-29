@@ -50,7 +50,9 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
             if (SourceReadLock)
             {
                 TGuardValue<bool> Confirming(Plans->bConfirmingPlanBuild, true);
+                Plans->bPlanBuildSucceeded = false;
                 Scope(State, Id, MoveTemp(Message));
+                if (Plans->bPlanBuildSucceeded) Plans->DeletePlan(Plans->PlanBuildId);
             }
             else
             {
@@ -68,6 +70,7 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
             if (!IsValid(Plans) || !Plans->bConfirmingPlanBuild || Count <= 0) return;
             const auto* Player = World->GetFirstPlayerController();
             if (!IsValid(Player) || Player->GetPlayerState<AFGPlayerState>() != PlayerState) return;
+            Plans->bPlanBuildSucceeded = true;
             Plans->Notify(FString::Printf(TEXT("Built %s for plan [%s] (game count: %d)."),
                 *BlueprintName, *Plans->PlanBuildId.ToString(), Count));
         });

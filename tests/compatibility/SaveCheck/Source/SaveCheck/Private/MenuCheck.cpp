@@ -204,7 +204,7 @@ struct FMenuProbe
     enum class EStep
     {
         Ready, SelectA, TargetB, Frame, Close, Miss, TargetMove, BeginMove, PlacePreview,
-        CancelMove, TargetAgain, BeginAgain, PositionAgain, Reopen, Confirm, AtDestination,
+        CancelMove, TargetAgain, BeginAgain, PositionAgain, Nudge, Reopen, Confirm, AtDestination,
         OldKey, NewKey, Remove, Result
     };
     EStep Step = EStep::Ready;
@@ -786,10 +786,37 @@ struct FMenuProbe
                 MovePose = Hologram->GetActorTransform();
                 if (!MovePose.Equals(Initial[1].Pose, 0.1))
                 {
-                    if (!Hologram->IsHologramLocked() && Hologram->CanLockHologram())
-                        Hologram->LockHologramPosition(true);
+                    if (bPressed || (!Hologram->IsHologramLocked() && Hologram->CanLockHologram()))
+                    {
+                        Stroke(Player, EKeys::H);
+                        break;
+                    }
                     if (Hologram->IsHologramLocked())
-                        Next(Step == EStep::PlacePreview ? EStep::CancelMove : EStep::Reopen);
+                    {
+                        UE_LOG(LogSaveCheckMenu, Display, TEXT("input=H preview_locked=1"));
+                        Next(Step == EStep::PlacePreview ? EStep::CancelMove : EStep::Nudge);
+                    }
+                }
+            }
+            break;
+        case EStep::Nudge:
+            if (Age <= 2)
+            {
+                Stroke(Player, EKeys::Right);
+                break;
+            }
+            if (auto* Hologram = Preview(Character); Hologram && Hologram->IsHologramLocked())
+            {
+                const FTransform Pose = Hologram->GetActorTransform();
+                const FVector Delta = Pose.GetLocation() - MovePose.GetLocation();
+                if (!Delta.IsNearlyZero(0.1))
+                {
+                    if (!CheckPoses(World)) return Finish(false, TEXT("nudge changed a saved plan before confirmation"));
+                    UE_LOG(LogSaveCheckMenu, Display, TEXT("input=Right preview_delta_cm=%s saved_plans_unchanged=1"),
+                        *Delta.ToCompactString());
+                    MovePose = Pose;
+                    FScreenshotRequest::RequestScreenshot(FPaths::GetPath(Frame) / TEXT("Plan-move.png"), true, false);
+                    Next(EStep::Reopen);
                 }
             }
             break;

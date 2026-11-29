@@ -56,6 +56,7 @@ public:
     void Show();
     void Close();
     bool IsOpen() const { return Widget.IsValid(); }
+    const FShadowPlacement* PendingMove() const { return bPendingMove ? FindTarget() : nullptr; }
     bool ConfirmPendingMove();
 
 private:
@@ -255,7 +256,7 @@ FReply FShadowPlanMenu::Choose(EPlanMenuAction Action, FText Label)
                 ? Owner->KeybindingHint(*PC, TEXT("ShadowArchitect.OpenPlanMenu")) : FString();
             const FString Confirm = MenuKey.IsEmpty() ? TEXT("Open the plan menu again to confirm.")
                 : FString::Printf(TEXT("Press %s to open move confirmation."), *MenuKey);
-            Owner->Notify(FString::Printf(TEXT("Position a Build Gun preview. %s Press Esc to cancel."), *Confirm));
+            Owner->Notify(FString::Printf(TEXT("Select a Blueprint in the Build Gun and aim at the destination. For fine adjustment, lock the preview with H and use the arrow keys (default bindings). %s Press Esc to cancel."), *Confirm));
             break;
         }
         case EPlanMenuAction::ConfirmMove:
@@ -345,6 +346,12 @@ void AShadowPlanSubsystem::ClosePlanMenu()
 bool AShadowPlanSubsystem::IsPlanMenuOpen() const
 {
     return PlanMenu && PlanMenu->IsOpen();
+}
+
+FString AShadowPlanSubsystem::PendingPlanMoveName() const
+{
+    const auto* Plan = PlanMenu ? PlanMenu->PendingMove() : nullptr;
+    return Plan ? Plan->BlueprintId : FString();
 }
 
 bool AShadowPlanSubsystem::ConfirmPendingPlanMove()

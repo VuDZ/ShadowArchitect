@@ -156,7 +156,8 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
     const FGuid TargetId = Views.IsEmpty() ? FGuid() : FindPlanUnderCrosshair();
     const auto* Target = TargetId.IsValid()
         ? Plans.FindByPredicate([&TargetId](const auto& Plan) { return Plan.Id == TargetId; }) : nullptr;
-    if (!bBlueprint && !Target)
+    const FString MovingPlan = PendingPlanMoveName();
+    if (!bBlueprint && !Target && MovingPlan.IsEmpty())
     {
         PlanningControls->Hide();
         return true;
@@ -170,6 +171,22 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
         bUnbound |= Key.IsEmpty();
         Rows.Add({ MoveTemp(Action), Key.IsEmpty() ? LOCTEXT("Unassigned", "Не назначено") : FText::FromString(Key) });
     };
+
+    if (!MovingPlan.IsEmpty())
+    {
+        Rows.Add({ LOCTEXT("MovingPlan", "Перенос плана"), FText::FromString(MovingPlan) });
+        if (!ActivePreview())
+            Rows.Add({ LOCTEXT("MoveDestination", "Новая позиция"),
+                LOCTEXT("AimMovePreview", "Выберите чертёж в Build Gun и наведитесь на новое место") });
+        else
+            Rows.Add({ LOCTEXT("FineMove", "Точная подгонка"),
+                LOCTEXT("FineMoveKeys", "H и стрелки по умолчанию") });
+        AddBinding(LOCTEXT("ConfirmMove", "Подтвердить перенос"), TEXT("ShadowArchitect.Move"));
+        AddBinding(LOCTEXT("MoveMenu", "Меню подтверждения"), TEXT("ShadowArchitect.OpenPlanMenu"));
+        Rows.Add({ LOCTEXT("CancelMove", "Отменить перенос"), FText::FromString(TEXT("Esc")) });
+        PlanningControls->Show(*Viewport, *Player, MoveTemp(Rows), bUnbound);
+        return true;
+    }
 
     Rows.Add({ LOCTEXT("SupportModeLabel", "Опора"), bUsePlanSupport
         ? LOCTEXT("WorldAndPlans", "Мир и планы") : LOCTEXT("WorldOnly", "Только мир") });

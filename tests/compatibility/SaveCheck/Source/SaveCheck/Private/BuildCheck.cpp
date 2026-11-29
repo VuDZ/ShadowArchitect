@@ -270,7 +270,7 @@ struct FSourceProbe
 
 struct FBuildProbe
 {
-    enum class EStep { Ready, PrepareMenuFixture, Native, Capture, Open, Aligned, Confirm, Result, Use };
+    enum class EStep { Ready, PrepareMenuFixture, Native, Capture, Open, Aligned, Confirm, Result, ReseedOccupied, Use };
     enum class ECase { Preview, Shortage, Success, Occupied, SourceChanged };
 
     EStep Step = EStep::Ready;
@@ -519,7 +519,10 @@ struct FBuildProbe
         const bool bSuccess = Scenario == ECase::Success;
         const FBuildings After = ReadBuildings(World);
         const FPlanPose AfterPlan = ReadPlan(World);
-        bool bGood = AfterPlan.Count == Plan.Count && AfterPlan.Id == Plan.Id
+        const int32 AfterProjections = CountProjections(World);
+        const int32 Removed = bSuccess ? 1 : 0;
+        bool bGood = AfterPlan.Count == Plan.Count - Removed && (AfterPlan.Id != Plan.Id) == bSuccess
+            && BeforeProjections == Plan.Count && AfterProjections == BeforeProjections - Removed
             && After.Count - Before.Count == (bSuccess ? Plan.Parts.Num() : 0)
             && After.Blueprints - Before.Blueprints == (bSuccess ? 1 : 0)
             && After.BlueprintParts - Before.BlueprintParts == (bSuccess ? Plan.Parts.Num() : 0);
@@ -529,20 +532,21 @@ struct FBuildProbe
             const bool bUnchanged = Other.Id == UnrelatedPlan.Id && Other.Anchor.Equals(UnrelatedPlan.Anchor, 0.01);
             UE_LOG(LogSaveCheckBuild, Display, TEXT("menu_target=%s other=%s other_unchanged=%d"),
                 *Plan.Id.ToString(), *Other.Id.ToString(), bUnchanged);
-            bGood &= bUnchanged && AfterPlan.Anchor.Equals(Plan.Anchor, 0.01);
+            bGood &= bUnchanged;
             if (bSuccess) bGood &= CheckConstructedPositions(World);
         }
-        UE_LOG(LogSaveCheckBuild, Display, TEXT("case=%s id=%s buildings=%d->%d proxies=%d->%d blueprint_parts=%d->%d plans=%d->%d"),
+        if (!bSuccess) bGood &= AfterPlan.Anchor.Equals(Plan.Anchor, 0.01);
+        UE_LOG(LogSaveCheckBuild, Display,
+            TEXT("case=%s id=%s buildings=%d->%d proxies=%d->%d blueprint_parts=%d->%d plans=%d->%d projection_actors=%d->%d"),
             CaseName(), *Plan.Id.ToString(), Before.Count, After.Count, Before.Blueprints, After.Blueprints,
-            Before.BlueprintParts, After.BlueprintParts, Plan.Count, AfterPlan.Count);
+            Before.BlueprintParts, After.BlueprintParts, Plan.Count, AfterPlan.Count, BeforeProjections, AfterProjections);
         if (Scenario == ECase::Preview)
         {
             const auto AfterStock = StockOf(Inventory);
             const bool bStockUnchanged = Stock.OrderIndependentCompareEqual(AfterStock);
-            const int32 AfterProjections = CountProjections(World);
             UE_LOG(LogSaveCheckBuild, Display, TEXT("case=%s projection_actors=%d->%d inventory_item_types=%d->%d inventory_unchanged=%d"),
                 CaseName(), BeforeProjections, AfterProjections, Stock.Num(), AfterStock.Num(), bStockUnchanged);
-            return bGood && bStockUnchanged && BeforeProjections == Plan.Count && AfterProjections == BeforeProjections;
+            return bGood && bStockUnchanged;
         }
         for (const auto& Item : Cost)
         {
@@ -799,6 +803,10 @@ struct FBuildProbe
                 if (Build) return Finish(false, TEXT("successful plan preview still open"));
                 if (bViaMenu) return Finish(true, TEXT("menu construction"));
                 Scenario = ECase::Occupied;
+                --Plan.Count;
+                Character.HotKeyBlueprint(Source);
+                Next(EStep::ReseedOccupied);
+                break;
             }
             else
             {
@@ -812,6 +820,15 @@ struct FBuildProbe
             }
             if (Build) Character.UnequipBuildGun();
             Next(EStep::Open);
+            break;
+        case EStep::ReseedOccupied:
+            if (Age < 5 || !Preview || Preview->IsDisabled() || Preview->mBuildableToNewRoot.IsEmpty()) break;
+            Preview->SetActorTransform(Plan.Anchor);
+            Preview->LockHologramPosition(true);
+            if (!Preview->IsHologramLocked()) return Finish(false, TEXT("occupied fixture not locked"));
+            Preview->SetActorHiddenInGame(false);
+            Key(Player, EKeys::F7, IE_Pressed);
+            Next(EStep::Capture);
             break;
         case EStep::Use:
             if (Age <= 10 && Pickup.IsValid())

@@ -5,6 +5,7 @@
 #include "Components/SplineMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "FGBlueprintSubsystem.h"
+#include "FGFactoryConnectionComponent.h"
 #include "Hologram/FGBlueprintHologram.h"
 
 namespace
@@ -67,10 +68,29 @@ bool CapturePart(AFGBuildable& Source, USceneComponent& Root, const FTransform& 
     return true;
 }
 
-bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts, bool bCaptureMeshes, FString& Error)
+void CaptureConveyorPorts(const AFGBuildable& Source, const FTransform& PartInPlan, TArray<FShadowConveyorPort>& Ports)
+{
+    TInlineComponentArray<UFGFactoryConnectionComponent*> Connections;
+    Source.GetComponents(Connections);
+    for (const auto* Connection : Connections)
+    {
+        if (!IsValid(Connection) || IsValid(Connection->GetConnection())) continue;
+        const auto Direction = Connection->GetDirection();
+        if (Direction != EFactoryConnectionDirection::FCD_INPUT && Direction != EFactoryConnectionDirection::FCD_OUTPUT)
+            continue;
+
+        const FTransform InPart = Connection->GetComponentTransform().GetRelativeTransform(Source.GetActorTransform());
+        const FTransform InPlan = InPart * PartInPlan;
+        if (InPlan.IsValid()) Ports.Add({ InPlan, Direction == EFactoryConnectionDirection::FCD_OUTPUT });
+    }
+}
+
+bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts,
+    TArray<FShadowConveyorPort>* Ports, FString& Error)
 {
     check(IsInGameThread());
     Parts.Reset();
+    if (Ports) Ports->Reset();
     if (!IsValid(Preview.mBlueprintDescriptor) || Preview.mBuildableToNewRoot.IsEmpty())
     {
         Error = TEXT("Blueprint preview has no object roots yet. Try again after it appears.");
@@ -93,13 +113,16 @@ bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& P
     const FTransform Anchor = Preview.GetActorTransform();
     for (const auto& Pair : Preview.mBuildableToNewRoot)
     {
+        FShadowPart& Part = Parts.AddDefaulted_GetRef();
         if (!IsValid(Pair.Key.Get()) || !IsValid(Pair.Value.Get()) || !Pair.Value->IsRegistered()
-            || !CapturePart(*Pair.Key.Get(), *Pair.Value.Get(), Anchor, Parts.AddDefaulted_GetRef(), bCaptureMeshes))
+            || !CapturePart(*Pair.Key.Get(), *Pair.Value.Get(), Anchor, Part, Ports != nullptr))
         {
             Error = FString::Printf(TEXT("Incomplete preview, no plan placed. Object: %s"), *GetNameSafe(Pair.Key.Get()));
             Parts.Reset();
+            if (Ports) Ports->Reset();
             return false;
         }
+        if (Ports) CaptureConveyorPorts(*Pair.Key.Get(), Part.InPlan, *Ports);
     }
     return true;
 }
@@ -108,12 +131,12 @@ bool CaptureBlueprintParts(AFGBlueprintHologram& Preview, TArray<FShadowPart>& P
 bool CaptureBlueprintGeometry(AFGBlueprintHologram& Preview, TArray<FShadowPart>& Parts)
 {
     FString Error;
-    return CaptureBlueprintParts(Preview, Parts, false, Error);
+    return CaptureBlueprintParts(Preview, Parts, nullptr, Error);
 }
 
 bool CaptureBlueprint(AFGBlueprintHologram& Preview, FShadowPlacement& Out, FString& Error)
 {
-    if (!CaptureBlueprintParts(Preview, Out.Parts, true, Error)) return false;
+    if (!CaptureBlueprintParts(Preview, Out.Parts, &Out.ConveyorPorts, Error)) return false;
     Out.BlueprintId = Preview.mBlueprintDescriptor->GetBlueprintNameAsString();
     Out.Transform = Preview.GetActorTransform();
     Out.Id = FGuid::NewGuid();

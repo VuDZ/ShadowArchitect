@@ -265,7 +265,7 @@ bool RoofStackHasView(UWorld& World, const FRoofStackPlan& Plan)
 struct FRoofStackCheck
 {
     enum class EStep { Ready, Capture, Menu, Stack, Preview, Confirm, Done,
-        ControlsDefault, ControlsToggle, ControlsMenu, ControlsMiss, ControlsRebind, ControlsChat, ControlsExit };
+        ControlsDefault, ControlsToggle, ControlsMenu, ControlsMiss, ControlsRebind, ControlsChat, ControlsExit, Ports };
     enum class EBuild { UpperOnGhost, Lower, UpperOnReal };
 
     FString Directory;
@@ -421,7 +421,14 @@ struct FRoofStackCheck
         }
         if (Age == 20)
         {
-            if (bEsc) return End(true, TEXT("completed plan menu pointer check"));
+            if (bEsc)
+            {
+                Character.UnequipBuildGun();
+                MoveCamera(Player, Character, Upper.Anchor.GetLocation() + FVector(0, 0, 270),
+                    FVector(1650, -1350, 630));
+                Next(EStep::Ports);
+                return true;
+            }
             if (bShow)
             {
                 GetMutableDefault<UUserInterfaceSettings>()->ApplicationScale = 1.35f;
@@ -801,10 +808,18 @@ struct FRoofStackCheck
             if (Age < 32) break;
             bool bBuilt = false;
             if (!CheckBuilt(World, Target, bBuilt)) return End(false, TEXT("unexpected real Blueprint construction"));
-            if (!ReadRoofStackPlans(World, Plans) || Plans.Num() != InitialCount + 2
-                || Plans[InitialCount].Id != Lower.Id || Plans.Last().Id != Upper.Id
-                || !Plans[InitialCount].Anchor.Equals(Lower.Anchor, 0.1) || !Plans.Last().Anchor.Equals(Upper.Anchor, 0.1))
-                return End(false, TEXT("confirmation changed saved plans"));
+            if (!ReadRoofStackPlans(World, Plans)) return End(false, TEXT("could not read saved plans"));
+            const auto CheckPlan = [&](const FRoofStackPlan& Original, bool bConsumed)
+            {
+                const auto* Plan = Plans.FindByPredicate([&](const auto& Entry) { return Entry.Id == Original.Id; });
+                return bConsumed ? !Plan && !RoofStackHasView(World, Original)
+                    : Plan && Plan->Anchor.Equals(Original.Anchor, 0.1) && RoofStackHasView(World, Original);
+            };
+            const bool bLowerConsumed = Build == EBuild::UpperOnReal || (bBuilt && Build == EBuild::Lower);
+            const bool bUpperConsumed = bBuilt && Build != EBuild::Lower;
+            if (Plans.Num() != InitialCount + 2 - int32(bLowerConsumed) - int32(bUpperConsumed)
+                || !CheckPlan(Lower, bLowerConsumed) || !CheckPlan(Upper, bUpperConsumed))
+                return End(false, TEXT("confirmation did not preserve or consume the expected plans"));
             if (bBuilt && Build != EBuild::Lower)
             {
                 LookAtBothFloors(Player, Character);
@@ -821,7 +836,16 @@ struct FRoofStackCheck
         case EStep::Done:
             Look(Player, Character);
             if (Age == 5) Frame(TEXT("built-upper"));
-            if (Age > 8) return End(true, TEXT("completed stacked ghosts and one real upper Blueprint"));
+            if (Age > 8) return End(true, TEXT("completed stacked placement and one real upper Blueprint"));
+            break;
+        case EStep::Ports:
+            Look(Player, Character);
+            if (Age == 4) Frame(TEXT("conveyor-ports-ghost"));
+            if (Age == 6 || Age == 7)
+                for (const auto& Key : { EKeys::LeftControl, EKeys::LeftShift, EKeys::G })
+                    RoofStackKey(Player, Key, Age == 6 ? IE_Pressed : IE_Released);
+            if (Age == 12) Frame(TEXT("conveyor-ports-wireframe"));
+            if (Age == 16) return End(true, TEXT("completed plan menu pointer check and captured conveyor port views"));
             break;
         case EStep::ControlsDefault:
         case EStep::ControlsToggle:

@@ -6,15 +6,18 @@
 #include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "FGFactorySettings.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
 namespace
 {
 const FName ShadowProxyMeshTag(TEXT("ShadowArchitect.ProxyMesh"));
+const FName ShadowConveyorPortTag(TEXT("ShadowArchitect.ConveyorPort"));
 constexpr TCHAR WireframeMaterialPath[] = TEXT("/ShadowArchitect/Materials/M_ShadowWireframe.M_ShadowWireframe");
 
 bool CanUsePerPlanInstances(UMaterialInterface& Material)
@@ -112,12 +115,12 @@ void AShadowProjection::Tick(float DeltaSeconds)
 }
 
 void AShadowProjection::AddMesh(UStaticMesh& Asset, UMaterialInterface& Material, const FTransform& Relative,
-    FShadowProjectionProfile* Profile, bool bProxy, const TArray<FTransform>* Instances)
+    FShadowProjectionProfile* Profile, FName Tag, const TArray<FTransform>* Instances)
 {
     const uint64 Start = Profile ? FPlatformTime::Cycles64() : 0;
     auto* Group = Instances ? NewObject<UInstancedStaticMeshComponent>(this, NAME_None, RF_Transient) : nullptr;
     UStaticMeshComponent* Mesh = Group ? Group : NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
-    if (bProxy) Mesh->ComponentTags.Add(ShadowProxyMeshTag);
+    if (!Tag.IsNone()) Mesh->ComponentTags.Add(Tag);
     Mesh->SetupAttachment(GetRootComponent());
     Mesh->SetMobility(EComponentMobility::Movable);
     Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -197,6 +200,7 @@ bool AShadowProjection::PrepareWireframe(UMaterialInterface* Wireframe, UMateria
     if (!WireframeBase || !BoxBase) return false;
     for (const auto& Component : GetInstanceComponents())
     {
+        if (IsValid(Component) && Component->ComponentHasTag(ShadowConveyorPortTag)) continue;
         auto* Mesh = Cast<UStaticMeshComponent>(Component);
         if (!IsValid(Mesh) || !Mesh->IsRegistered() || !IsValid(Mesh->GetStaticMesh())) return false;
         const bool bProxy = Mesh->ComponentHasTag(ShadowProxyMeshTag);
@@ -236,7 +240,7 @@ bool AShadowProjection::BuildParts(const FShadowPlacement& Plan, UStaticMesh& Cu
             const FVector Scale = Part.BoundsSize / CubeSize;
             const FTransform Box(FQuat::Identity, Part.BoundsCenter - CubeBounds.GetCenter() * Scale, Scale);
             if (Profile) ++Profile->ProxyParts;
-            AddMesh(Cube, ProxyMaterial, Box * Part.InPlan, Profile, true);
+            AddMesh(Cube, ProxyMaterial, Box * Part.InPlan, Profile, ShadowProxyMeshTag);
         }
         else
         {
@@ -256,8 +260,29 @@ bool AShadowProjection::BuildParts(const FShadowPlacement& Plan, UStaticMesh& Cu
         if (Group.Value.Num() == 1)
             AddMesh(*Group.Key, MeshMaterial, Group.Value[0], Profile);
         else
-            AddMesh(*Group.Key, MeshMaterial, FTransform::Identity, Profile, false, &Group.Value);
+            AddMesh(*Group.Key, MeshMaterial, FTransform::Identity, Profile, NAME_None, &Group.Value);
     }
+    AddConveyorPorts(Plan.ConveyorPorts, Profile);
     LocalPlanBounds = Footprint;
     return true;
+}
+
+void AShadowProjection::AddConveyorPorts(const TArray<FShadowConveyorPort>& Ports, FShadowProjectionProfile* Profile)
+{
+    const auto* Settings = Ports.IsEmpty() ? nullptr : UFGFactorySettings::Get();
+    if (!Settings) return;
+    for (const FShadowConveyorPort& Port : Ports)
+    {
+        auto* Material = Port.bOutput ? Settings->mDefaultOutputConnectionMaterial.Get()
+            : Settings->mDefaultInputConnectionMaterial.Get();
+        if (!IsValid(Material) || !Port.InPlan.IsValid()) continue;
+        if (auto* Frame = Settings->mDefaultConveyorConnectionFrameMesh.Get())
+            AddMesh(*Frame, *Material, Port.InPlan, Profile, ShadowConveyorPortTag);
+        if (auto* Arrow = Settings->mDefaultConveyorConnectionArrowMesh.Get())
+        {
+            const FQuat Direction = Port.bOutput ? FQuat::Identity : FQuat(FVector::UpVector, UE_PI);
+            const FTransform Offset(Direction, FVector(60, 0, 28));
+            AddMesh(*Arrow, *Material, Offset * Port.InPlan, Profile, ShadowConveyorPortTag);
+        }
+    }
 }
