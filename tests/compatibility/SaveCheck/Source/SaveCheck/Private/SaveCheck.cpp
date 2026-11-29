@@ -16,6 +16,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogSaveCheck, Log, All);
 
 FTickerDelegate MakeViewCheck(FString OutputDir, bool bCustomKeys);
 FTickerDelegate MakeBuildCheck(FString Mode);
+FTickerDelegate MakePlanningBlueprintCheck();
 FTickerDelegate MakeBuildInterceptionCheck(FString Target, bool bIntercept);
 FTickerDelegate MakePlanningModeCheck(FString Frames, bool bRestart);
 FTickerDelegate MakePlanningPipeCheck(FString Frames, bool bSeed);
@@ -235,6 +236,11 @@ public:
             return;
         }
         FString MenuFrames;
+        if (FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPlanningBlueprint")))
+        {
+            Handle = FTSTicker::GetCoreTicker().AddTicker(MakePlanningBlueprintCheck(), 0.12f);
+            return;
+        }
         const bool bSeedPipeBlueprint = FParse::Param(FCommandLine::Get(), TEXT("SaveCheckPlanningPipeSeed"));
         if (bSeedPipeBlueprint || FParse::Value(FCommandLine::Get(), TEXT("SaveCheckPlanningPipe="), MenuFrames))
         {

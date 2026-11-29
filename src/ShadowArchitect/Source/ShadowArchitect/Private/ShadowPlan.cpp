@@ -197,8 +197,13 @@ bool AShadowPlanSubsystem::IsPlanningBuild(const UFGBuildGunStateBuild& State) c
 
 bool AShadowPlanSubsystem::TryPlace(FText& Result)
 {
-    auto* Preview = Cast<AFGBlueprintHologram>(ActivePreview());
-    if (!Preview) { Result = LOCTEXT("SelectBlueprint", "Select a blueprint with the Build Gun first."); return false; }
+    auto* Preview = Cast<AFGBlueprintHologram>(CurrentPreview());
+    if (!IsValid(Preview)) { Result = LOCTEXT("SelectBlueprint", "Select a blueprint with the Build Gun first."); return false; }
+    if (Preview->IsHidden() || Preview->IsDisabled())
+    {
+        Result = LOCTEXT("BlueprintPreviewUnavailable", "Aim the Blueprint preview at a surface before placing a plan.");
+        return false;
+    }
     FShadowPlacement Plan;
     if (!CaptureBlueprint(*Preview, Plan, Result)) return false;
     return AddCapturedPlan(MoveTemp(Plan), Result);

@@ -265,6 +265,10 @@ msgctxt "ShadowPlan,RenderFailed"
 msgid "Could not render the snapshot. Check the mesh/material and log."
 msgstr "Не удалось отобразить снимок плана. Проверьте модели, материалы и журнал."
 
+msgctxt "ShadowPlan,BlueprintPreviewUnavailable"
+msgid "Aim the Blueprint preview at a surface before placing a plan."
+msgstr "Наведите предпросмотр чертежа на поверхность, чтобы разместить план."
+
 msgctxt "ShadowPlan,SelectBlueprint"
 msgid "Select a blueprint with the Build Gun first."
 msgstr "Сначала выберите чертёж в строительном меню."

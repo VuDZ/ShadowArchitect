@@ -49,6 +49,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckBuildInterception, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningMode, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningPipe, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogSaveCheckPlanningBlueprint, Log, All);
 
 namespace
 {
@@ -888,6 +889,201 @@ struct FPlanningPipeCheck
         return ++Wait < 500 || Finish(false, TEXT("world timeout"));
     }
 };
+struct FPlanningBlueprintCheck
+{
+    enum class EStep { Setup, First, Second, Third, Hidden, Native };
+    EStep Step = EStep::Setup;
+    int32 Age = 0;
+    int32 Wait = 0;
+    int32 BasePlans = 0;
+    int32 RefusalsBefore = 0;
+    TArray<FRoofStackPlan> Placed;
+    FInterceptionCheck Fixture;
+    FStock Cost, Before, DepotBefore;
+    TSet<FString> BuildingsBefore;
+
+    bool Finish(bool bPass, const TCHAR* Reason) const
+    {
+        UE_LOG(LogSaveCheckPlanningBlueprint, Display, TEXT("pass=%d step=%d result=%s"), bPass, int32(Step), Reason);
+        FPlatformMisc::RequestExit(false);
+        return false;
+    }
+
+    static int32 PreviewRefusals(UWorld& World)
+    {
+        TArray<FChatMessageStruct> Messages;
+        if (auto* Chat = AFGChatManager::Get(&World)) Chat->GetReceivedChatMessages(Messages);
+        return Algo::CountIf(Messages, [](const FChatMessageStruct& Message)
+        {
+            return Message.MessageText.BuildSourceString() == TEXT("Aim the Blueprint preview at a surface before placing a plan.");
+        });
+    }
+
+    static int32 DepotStock(AFGCentralStorageSubsystem* Depot, TSubclassOf<UFGItemDescriptor> Item)
+    {
+        return Depot ? Depot->GetNumItemsFromCentralStorage(Item) : 0;
+    }
+
+    bool SetStock(AFGBuildGun& Gun, UFGInventoryComponent& Inventory, AFGCentralStorageSubsystem* Depot)
+    {
+        auto* Preview = RoofStackPreview(Gun);
+        if (!Preview || Preview->IsHidden() || Preview->IsDisabled()) return false;
+        Cost.Reset();
+        for (const auto& Item : Preview->GetCost(true))
+            if (Item.ItemClass && Item.Amount > 0) Cost.FindOrAdd(Item.ItemClass) += Item.Amount;
+        if (Cost.IsEmpty()) return false;
+        if (Step == EStep::First)
+        {
+            for (const auto& Item : Cost)
+            {
+                if (DepotStock(Depot, Item.Key)) continue;
+                const int32 Stock = Inventory.GetNumItems(Item.Key);
+                if (Stock) Inventory.Remove(Item.Key, Stock);
+                const int32 Remaining = Inventory.GetNumItems(Item.Key);
+                UE_LOG(LogSaveCheckPlanningBlueprint, Display, TEXT("shortage=%s need=%d inventory=%d depot=0"),
+                    *GetNameSafe(Item.Key.Get()), Item.Value, Remaining);
+                return Remaining == 0;
+            }
+            return false;
+        }
+        if (Step == EStep::Native)
+            for (const auto& Item : Cost)
+            {
+                const int32 Missing = Item.Value - Inventory.GetNumItems(Item.Key);
+                if (Missing > 0 && Inventory.AddStack(FInventoryStack(Missing, Item.Key)) != Missing) return false;
+            }
+        return true;
+    }
+
+    bool CheckClick(UWorld& World, UFGInventoryComponent& Inventory, AFGCentralStorageSubsystem* Depot)
+    {
+        TArray<FRoofStackPlan> Plans;
+        if (!ReadRoofStackPlans(World, Plans)) return Finish(false, TEXT("plan records unavailable"));
+        for (const auto& Previous : Placed)
+        {
+            const auto* View = PlanningProjection(World, Previous.Anchor);
+            if (!View || View->IsHidden() || !Plans.ContainsByPredicate([&Previous](const auto& Plan) { return Plan.Id == Previous.Id; }))
+                return Finish(false, TEXT("previously placed plan missing or hidden"));
+        }
+        const bool bPlan = Step <= EStep::Third;
+        const bool bNative = Step == EStep::Native;
+        const int32 PlansDelta = Plans.Num() - BasePlans - Placed.Num();
+        const FStock After = InventoryStock(Inventory);
+        bool bPaid = true;
+        for (const auto& Item : Cost)
+        {
+            const int32 Delta = After.FindRef(Item.Key) - Before.FindRef(Item.Key);
+            const int32 DepotDelta = DepotStock(Depot, Item.Key) - DepotBefore.FindRef(Item.Key);
+            bPaid &= DepotDelta == 0 && Delta == (bNative ? -Item.Value : 0);
+            UE_LOG(LogSaveCheckPlanningBlueprint, Display, TEXT("step=%d item=%s price=%d inventory_delta=%d depot_delta=%d"),
+                int32(Step), *GetNameSafe(Item.Key.Get()), Item.Value, Delta, DepotDelta);
+        }
+        const auto Positions = Fixture.BuildablePositions(World);
+        const int32 Added = Positions.Difference(BuildingsBefore).Num();
+        const int32 Removed = BuildingsBefore.Difference(Positions).Num();
+        const int32 Refusals = PreviewRefusals(World) - RefusalsBefore;
+        UE_LOG(LogSaveCheckPlanningBlueprint, Display,
+            TEXT("step=%d plans_delta=%d added=%d removed=%d stock_same=%d refusals=%d"),
+            int32(Step), PlansDelta, Added, Removed, Before.OrderIndependentCompareEqual(After), Refusals);
+        if (PlansDelta != (bPlan ? 1 : 0) || Removed || Added != (bNative ? Placed.Last().Parts.Num() : 0)
+            || !bPaid || (!bNative && !Before.OrderIndependentCompareEqual(After)) || Refusals != (Step == EStep::Hidden ? 1 : 0))
+            return Finish(false, TEXT("placement, refusal or construction outcome"));
+        if (bNative) return Finish(true, TEXT("three plans, invalid preview refused, native build restored"));
+        if (bPlan)
+        {
+            const FRoofStackPlan& Plan = Plans.Last();
+            const auto* View = PlanningProjection(World, Plan.Anchor);
+            if (!Plan.Id.IsValid() || Plan.Name != Fixture.Blueprint || Plan.Parts.IsEmpty() || !View || View->IsHidden()
+                || Placed.ContainsByPredicate([&Plan](const auto& Other)
+                    { return Other.Id == Plan.Id || Other.Anchor.GetLocation().Equals(Plan.Anchor.GetLocation(), 1.0); }))
+                return Finish(false, TEXT("expected a distinct visible snapshot"));
+            UE_LOG(LogSaveCheckPlanningBlueprint, Display, TEXT("step=%d id=%s location=%s parts=%d"),
+                int32(Step), *Plan.Id.ToString(), *Plan.Anchor.GetLocation().ToString(), Plan.Parts.Num());
+            Placed.Add(Plan);
+        }
+        Step = static_cast<EStep>(int32(Step) + 1);
+        Age = 0;
+        return true;
+    }
+
+    bool TickWorld(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character)
+    {
+        if (Step == EStep::Setup)
+        {
+            if (++Age < 35) return true;
+            Fixture.Target = TEXT("blueprint");
+            TArray<FRoofStackPlan> Plans;
+            if (!FPlanningModeCheck::MappingIs(Player, EKeys::F8) || !Fixture.Prepare(World, Player, Character, false)
+                || !ReadRoofStackPlans(World, Plans)) return Finish(false, TEXT("test world or default binding"));
+            BasePlans = Plans.Num();
+            Fixture.Key(Player, EKeys::F8, IE_Pressed);
+            Step = EStep::First;
+            Age = 0;
+            return true;
+        }
+
+        ++Age;
+        if (Step == EStep::First)
+        {
+            if (Age == 1) Fixture.Key(Player, EKeys::F8, IE_Released);
+            if (Age == 3) Character.HotKeyBlueprint(Fixture.Blueprint);
+        }
+        if (Step == EStep::Native && Age <= 2) Fixture.Key(Player, EKeys::F8, Age == 1 ? IE_Pressed : IE_Released);
+
+        const FVector Aims[] = { FVector(-1000, -200, 50), FVector(1000, -200, 50), FVector(0, 1100, 50),
+            FVector::ZeroVector, FVector(1100, 900, 50) };
+        Player.SetControlRotation(Step == EStep::Hidden ? FRotator(80, 0, 0)
+            : (Fixture.Origin + Aims[int32(Step) - 1] - Character.GetPawnViewLocation()).Rotation());
+        auto& Inventory = *Character.GetInventory();
+        auto* Depot = AFGCentralStorageSubsystem::Get(&World);
+        if (Age == 13)
+        {
+            auto* Gun = Character.GetBuildGun();
+            auto* Preview = Gun ? RoofStackPreview(*Gun) : nullptr;
+            if (!Preview || (Step == EStep::Hidden ? !Preview->IsHidden() : !SetStock(*Gun, Inventory, Depot))
+                || !FPlanningModeCheck::CheckHud(Step != EStep::Native)) return Finish(false, TEXT("preview or mode fixture"));
+            Before = InventoryStock(Inventory);
+            BuildingsBefore = Fixture.BuildablePositions(World);
+            RefusalsBefore = PreviewRefusals(World);
+            DepotBefore.Reset();
+            for (const auto& Item : Cost) DepotBefore.Add(Item.Key, DepotStock(Depot, Item.Key));
+        }
+        if (Age == 16 || Age == 18 || Age == 20)
+        {
+            const EInputEvent Event = Age == 16 ? IE_Pressed : Age == 18 ? IE_Repeat : IE_Released;
+            UE_LOG(LogSaveCheckPlanningBlueprint, Display, TEXT("step=%d input=%d frame=%llu"), int32(Step), int32(Event), GFrameCounter);
+            Fixture.Key(Player, EKeys::LeftMouseButton, Event);
+        }
+        return Age < 31 || CheckClick(World, Inventory, Depot);
+    }
+
+    bool Tick()
+    {
+        if (GEngine)
+            for (const auto& Context : GEngine->GetWorldContexts())
+            {
+                auto* World = Context.World();
+                if (!World || !World->IsGameWorld() || !World->HasBegunPlay() || !World->GetMapName().Contains(TEXT("Persistent_Level"))) continue;
+                auto* Player = World->GetFirstPlayerController();
+                auto* Character = Player ? Cast<AFGCharacterPlayer>(Player->GetPawn()) : nullptr;
+                auto* Session = UFGSaveSession::Get(World);
+                if (!Character || !Character->GetInventory() || !Player->PlayerInput || !Session) continue;
+                if (Step == EStep::Setup && Age == 0) Session->SetAutoSaveEnabled(false);
+                return TickWorld(*World, *Player, *Character);
+            }
+        return ++Wait < 500 || Finish(false, TEXT("world timeout"));
+    }
+};
+#endif
+}
+
+FTickerDelegate MakePlanningBlueprintCheck()
+{
+#if !WITH_EDITOR
+    const auto Check = MakeShared<FPlanningBlueprintCheck>();
+    return FTickerDelegate::CreateLambda([Check](float) { return Check->Tick(); });
+#else
+    return FTickerDelegate::CreateLambda([](float) { return false; });
 #endif
 }
 
