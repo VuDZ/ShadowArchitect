@@ -16,7 +16,7 @@ Shadow Architect is a single-player Satisfactory mod for laying out factories wi
 
 ## Install and run
 
-The source targets Windows Steam, Satisfactory build **CL 520140**, and **SML 3.12.1**. Extract the Windows package into `<game>/FactoryGame/Mods/GameFeatures/ShadowArchitect/` alongside SML, with `ShadowArchitect.uplugin` at the root of the mod directory. Open a single-player world and look for **Ready** in chat.
+The mod requires Windows Steam, Satisfactory build **CL 523335 or newer**, and **SML 3.12.1**. Extract the Windows package into `<game>/FactoryGame/Mods/GameFeatures/ShadowArchitect/` alongside SML, with `ShadowArchitect.uplugin` at the root of the mod directory. Open a single-player world and look for **Ready** in chat.
 
 ## Controls
 

@@ -6,7 +6,7 @@
   "FriendlyName": "Shadow Architect",
   "Description": "Plan factories with persistent holograms for blueprints, individual buildings, conveyor belts and pipelines.",
   "Category": "Modding",
-  "GameVersion": "520140",
+  "GameVersion": ">=523335",
   "IsExperimentalVersion": true,
   "CanContainContent": true,
   "BuiltInInitialFeatureState": "Active",

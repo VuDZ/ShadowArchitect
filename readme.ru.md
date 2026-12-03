@@ -16,7 +16,7 @@ Shadow Architect — мод для планирования фабрик в од
 
 ## Установка и запуск
 
-Исходники рассчитаны на Windows Steam, Satisfactory **CL 520140** и **SML 3.12.1**. Распакуйте Windows-архив в `<игра>/FactoryGame/Mods/GameFeatures/ShadowArchitect/` рядом с SML. Файл `ShadowArchitect.uplugin` должен лежать в корне каталога мода. Загрузите одиночный мир и дождитесь сообщения **Готово** в чате.
+Мод требует Windows Steam, Satisfactory **CL 523335 или новее** и **SML 3.12.1**. Распакуйте Windows-архив в `<игра>/FactoryGame/Mods/GameFeatures/ShadowArchitect/` рядом с SML. Файл `ShadowArchitect.uplugin` должен лежать в корне каталога мода. Загрузите одиночный мир и дождитесь сообщения **Готово** в чате.
 
 ## Управление
 
