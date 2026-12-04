@@ -25,11 +25,6 @@ void AShadowPlanSubsystem::OpenSelectedBuildPreview()
 
 void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
 {
-    if (IsPlanningMode())
-    {
-        Notify(NSLOCTEXT("ShadowPlanningMode", "BuildPlan", "Turn off planning mode to build a saved plan."));
-        return;
-    }
     const auto* Plan = Plans.FindByPredicate([&Id](const auto& Placement) { return Placement.Id == Id; });
     if (!Plan || !Views.FindRef(Id).IsValid())
     {
@@ -38,7 +33,12 @@ void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
     }
     if (!Plan->BuildingRecipe.IsNull())
     {
-        Notify(LOCTEXT("SingleBuildingPlan", "Select this building in the Build Gun to construct it."));
+        Notify(LOCTEXT("SingleBuildingPlan", "This is a recipe plan. Turn off planning mode and build it manually with the corresponding recipe."));
+        return;
+    }
+    if (IsPlanningMode())
+    {
+        Notify(NSLOCTEXT("ShadowPlanningMode", "BuildPlan", "Turn off planning mode to build a saved plan."));
         return;
     }
 
@@ -105,7 +105,7 @@ void AShadowPlanSubsystem::OpenPlanBuildPreview(const FGuid& Id)
     Preview->ValidatePlacementAndCost(Gun->GetInventory());
     PlanBuildPreview = Preview;
     PlanBuildId = Plan->Id;
-    Notify(FText::Format(LOCTEXT("PreviewOpened", "Opened Blueprint preview [{Id}]."),
+    Notify(FText::Format(LOCTEXT("PreviewOpened", "Opened Blueprint preview [{Id}]. Confirm with your usual Build action."),
         FFormatNamedArguments{{ TEXT("Id"), FText::AsCultureInvariant(PlanBuildId.ToString()) }}));
 }
 

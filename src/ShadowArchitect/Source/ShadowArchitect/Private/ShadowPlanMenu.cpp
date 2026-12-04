@@ -143,8 +143,16 @@ void FShadowPlanMenu::Show()
         [ Button(LOCTEXT("Move", "Move"), EPlanMenuAction::Move) ];
         Content->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
         [ Button(LOCTEXT("Delete", "Delete"), EPlanMenuAction::Delete) ];
-        Content->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
-        [ Button(LOCTEXT("BuildPreview", "Open build preview"), EPlanMenuAction::BuildPreview) ];
+        if (Plan->BuildingRecipe.IsNull())
+            Content->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
+            [ Button(LOCTEXT("BuildPreview", "Open build preview"), EPlanMenuAction::BuildPreview) ];
+        else
+            Content->AddSlot().AutoHeight().Padding(0, 2, 0, 8)
+            [
+                SNew(STextBlock)
+                .Text(NSLOCTEXT("ShadowBuildPreview", "SingleBuildingPlan", "This is a recipe plan. Turn off planning mode and build it manually with the corresponding recipe."))
+                .AutoWrapText(true)
+            ];
         const auto* Owner = Plans.Get();
         if (Owner && Owner->ViewMode != EShadowView::Footprint && Cast<AFGBlueprintHologram>(Owner->CurrentPreview()))
             Content->AddSlot().AutoHeight().Padding(0, 0, 0, 6)

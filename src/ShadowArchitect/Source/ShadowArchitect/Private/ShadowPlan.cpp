@@ -225,8 +225,11 @@ void AShadowPlanSubsystem::PlaceSpline(AFGSplineHologram& Preview)
         : CaptureBelt(static_cast<AFGConveyorBeltHologram&>(Preview), Plan, Result);
     if (bCaptured)
     {
-        if (!bPipe || ResolvePlannedPipeJoins(Plan, static_cast<AFGPipelineHologram&>(Preview))) AddCapturedPlan(MoveTemp(Plan), Result);
-        else Result = LOCTEXT("PipeHoleChanged", "A planned pipe floor hole moved or its port is already used. Aim at the hole again.");
+        const bool bJoined = bPipe ? ResolvePlannedPipeJoins(Plan, static_cast<AFGPipelineHologram&>(Preview))
+            : ResolvePlannedBeltJoins(Plan, static_cast<AFGConveyorBeltHologram&>(Preview));
+        if (bJoined) AddCapturedPlan(MoveTemp(Plan), Result);
+        else Result = bPipe ? LOCTEXT("PipeHoleChanged", "A planned pipe floor hole moved or its port is already used. Aim at the hole again.")
+            : LOCTEXT("BeltPortChanged", "A planned conveyor port moved or is already used. Select its free port again.");
     }
     Notify(Result);
     ResetPlanningPreview(Preview);
@@ -244,6 +247,7 @@ void AShadowPlanSubsystem::ResetPlanningPreview(AFGHologram& Preview)
             ResetNativePlanningPreview(*Current);
             PlanningPreview.Reset();
             ClearPipeSnapTargets();
+            ClearBeltSnapTargets();
         }));
 }
 
@@ -275,6 +279,7 @@ void AShadowPlanSubsystem::TogglePlanningMode()
         PlanningPreview.Reset();
         bForwardPlanningRelease = false;
         ClearPipeSnapTargets();
+        ClearBeltSnapTargets();
         ClearHoleFoundationTarget();
     }
     UE_LOG(LogShadowArchitect, Display, TEXT("Planning mode enabled=%d"), bPlanningMode);
@@ -398,7 +403,7 @@ bool AShadowPlanSubsystem::TryMovePlan(const FGuid& Id)
     const bool bMoved = !Plan->Transform.Equals(Target, 0.01);
     const FGuid OldHost = Plan->PipeBranch.Plan;
     const bool bHadCuts = bMoved && Plans.ContainsByPredicate([&Id](const auto& Entry) { return Entry.PipeBranch.Plan == Id; });
-    if (bMoved) DetachExternalPipeJoins(Id);
+    if (bMoved) DetachExternalJoins(Id);
     Plan->Transform = Target;
     if (bMoved && OldHost.IsValid()) RefreshPipeView(OldHost);
     if (bHadCuts) RefreshPipeView(Id);
@@ -425,7 +430,7 @@ void AShadowPlanSubsystem::DeletePlan(const FGuid& Id)
     Views.Remove(Id);
     const FGuid OldHost = Plans[Index].PipeBranch.Plan;
     Plans.RemoveAt(Index);
-    DetachExternalPipeJoins(Id);
+    DetachExternalJoins(Id);
     if (OldHost.IsValid()) RefreshPipeView(OldHost);
     Notify(FText::Format(LOCTEXT("Removed", "Removed plan [{Id}]."),
         FFormatNamedArguments{{ TEXT("Id"), FText::AsCultureInvariant(Id.ToString()) }}));
@@ -572,6 +577,7 @@ void AShadowPlanSubsystem::PostLoadGame_Implementation(int32 SaveVersion, int32 
 void AShadowPlanSubsystem::EndPlay(const EEndPlayReason::Type Reason)
 {
     ClearPipeSnapTargets();
+    ClearBeltSnapTargets();
     ClearHoleFoundationTarget();
     PlacementFeedback.Reset();
     GetWorldTimerManager().ClearTimer(InputRetry);

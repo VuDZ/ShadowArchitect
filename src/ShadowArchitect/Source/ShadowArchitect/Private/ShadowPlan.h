@@ -90,6 +90,14 @@ struct FShadowPipeSocketLink
 };
 
 USTRUCT()
+struct FShadowConveyorLink
+{
+    GENERATED_BODY()
+    UPROPERTY(SaveGame) FGuid Plan;
+    UPROPERTY(SaveGame) int32 Port = INDEX_NONE;
+};
+
+USTRUCT()
 struct FShadowPart
 {
     GENERATED_BODY()
@@ -102,6 +110,7 @@ struct FShadowPart
     UPROPERTY(SaveGame) float PipeHoleThickness = 0;
     UPROPERTY(SaveGame) TArray<FShadowPipeJoin> PipeJoins;
     UPROPERTY(SaveGame) TArray<FShadowPipeSocketLink> PipeSocketLinks;
+    UPROPERTY(SaveGame) TArray<FShadowConveyorLink> ConveyorLinks;
 };
 
 USTRUCT()
@@ -110,6 +119,8 @@ struct FShadowConveyorPort
     GENERATED_BODY()
     UPROPERTY(SaveGame) FTransform InPlan;
     UPROPERTY(SaveGame) bool bOutput = false;
+    UPROPERTY(SaveGame) bool bPlanningSocket = false;
+    UPROPERTY(SaveGame) float Clearance = 0;
 };
 
 UENUM()
@@ -272,6 +283,14 @@ private:
     };
     TArray<FPipeSnapTarget> PipeSnapTargets;
     TWeakObjectPtr<AFGPipelineHologram> PipeSnapPreview;
+    struct FBeltSnapTarget
+    {
+        FGuid Plan;
+        int32 Port;
+        TWeakObjectPtr<UFGFactoryConnectionComponent> Socket;
+    };
+    TArray<FBeltSnapTarget> BeltSnapTargets;
+    TWeakObjectPtr<AFGConveyorBeltHologram> BeltSnapPreview;
     TWeakObjectPtr<AFGBuildableFoundation> HoleFoundationTarget;
     TWeakObjectPtr<AFGBuildableHologram> HoleSnapPreview;
     TWeakObjectPtr<AFGPipelineJunctionHologram> JunctionSnapPreview;
@@ -327,14 +346,22 @@ private:
     static void RemovePlacementSupportHooks();
     void TracePlacementSupport(AFGBlueprintHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
     void TracePipeHoleSupport(AFGPipelineHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
+    void TraceBeltSupport(AFGConveyorBeltHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
+    void ClearBeltSnapTargets();
+    bool IsPlannedBeltPortFree(const FGuid& Id, int32 Port) const;
+    bool ResolvePlannedBeltJoins(FShadowPlacement& Placement, const AFGConveyorBeltHologram& Preview) const;
+    UFGFactoryConnectionComponent* FindPlannedBeltSocket(const AActor* Actor, const FVector& Location, float Radius) const;
+    static AActor* SpawnPlacementTarget(UWorld& World, UClass& Class, const FTransform& Pose);
+    static void SetPlacementHit(FHitResult& Hit, AActor& Actor, const FVector& Start, const FVector& Delta,
+        const FVector& Normal, double Time, double Range);
     void TraceFoundationSupport(AFGBuildableHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
     void TracePipeJunctionSupport(AFGPipelineJunctionHologram& Preview, const APlayerController& Player, double Range, FHitResult& Hit);
     bool CapturePlannedPipeJunction(AFGPipelineJunctionHologram& Preview, FShadowPlacement& Plan, FText& Error) const;
     void ClearPipeSnapTargets();
-    void RefreshPipeSnapTargets();
+    void RefreshSnapTargets();
     void ClearHoleFoundationTarget();
     bool ResolvePlannedPipeJoins(FShadowPlacement& Placement, const AFGPipelineHologram& Preview) const;
-    void DetachExternalPipeJoins(const FGuid& PlanId);
+    void DetachExternalJoins(const FGuid& PlanId);
     bool IsPipeHoleSideFree(const FGuid& Id, int32 Part, bool bUpper) const;
     bool IsPlannedPipeSocketFree(const FGuid& Id, int32 Port) const;
     void PlaceBlueprintOnRoof(const FGuid& Id);

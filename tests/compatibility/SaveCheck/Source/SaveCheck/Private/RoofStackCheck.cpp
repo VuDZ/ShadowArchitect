@@ -148,6 +148,13 @@ bool ReadRoofStackPlans(UWorld& World, TArray<FRoofStackPlan>& Out)
     const auto* SocketLinks = Part ? FindFProperty<FArrayProperty>(Part->Struct, TEXT("PipeSocketLinks")) : nullptr;
     const auto* SocketLink = SocketLinks ? CastField<FStructProperty>(SocketLinks->Inner) : nullptr;
     const auto* SocketTarget = SocketLink ? FindFProperty<FStructProperty>(SocketLink->Struct, TEXT("Plan")) : nullptr;
+    const auto* ConveyorLinks = Part ? FindFProperty<FArrayProperty>(Part->Struct, TEXT("ConveyorLinks")) : nullptr;
+    const auto* ConveyorLink = ConveyorLinks ? CastField<FStructProperty>(ConveyorLinks->Inner) : nullptr;
+    const auto* ConveyorTarget = ConveyorLink ? FindFProperty<FStructProperty>(ConveyorLink->Struct, TEXT("Plan")) : nullptr;
+    const auto* ConveyorPorts = FindFProperty<FArrayProperty>(Record->Struct, TEXT("ConveyorPorts"));
+    const auto* ConveyorPort = ConveyorPorts ? CastField<FStructProperty>(ConveyorPorts->Inner) : nullptr;
+    const auto* PortPose = ConveyorPort ? FindFProperty<FStructProperty>(ConveyorPort->Struct, TEXT("InPlan")) : nullptr;
+    const auto* Output = ConveyorPort ? FindFProperty<FBoolProperty>(ConveyorPort->Struct, TEXT("bOutput")) : nullptr;
     const auto* Branch = FindFProperty<FStructProperty>(Record->Struct, TEXT("PipeBranch"));
     const auto* BranchHost = Branch ? FindFProperty<FStructProperty>(Branch->Struct, TEXT("Plan")) : nullptr;
     const auto* BranchPosition = Branch ? FindFProperty<FStructProperty>(Branch->Struct, TEXT("Position")) : nullptr;
@@ -163,6 +170,16 @@ bool ReadRoofStackPlans(UWorld& World, TArray<FRoofStackPlan>& Out)
         Plan.Anchor = *Anchor->ContainerPtrToValuePtr<FTransform>(Entry);
         Plan.Name = Name->GetPropertyValue_InContainer(Entry);
         Plan.SourceProof = Proof->GetPropertyValue_InContainer(Entry);
+        if (PortPose && Output)
+        {
+            FScriptArrayHelper Ports(ConveyorPorts, ConveyorPorts->ContainerPtrToValuePtr<void>(Entry));
+            for (int32 Port = 0; Port < Ports.Num(); ++Port)
+            {
+                const auto* Data = Ports.GetRawPtr(Port);
+                Plan.ConveyorPorts.Add({ *PortPose->ContainerPtrToValuePtr<FTransform>(Data) * Plan.Anchor,
+                    Output->GetPropertyValue_InContainer(Data) });
+            }
+        }
         if (BranchHost && BranchPosition && BranchExtent)
         {
             const auto* Data = Branch->ContainerPtrToValuePtr<void>(Entry);
@@ -193,6 +210,12 @@ bool ReadRoofStackPlans(UWorld& World, TArray<FRoofStackPlan>& Out)
                 FScriptArrayHelper Links(SocketLinks, SocketLinks->ContainerPtrToValuePtr<void>(PartRecord));
                 for (int32 Link = 0; Link < Links.Num(); ++Link)
                     Plan.Parts.Last().PipeSocketTargets.Add(*SocketTarget->ContainerPtrToValuePtr<FGuid>(Links.GetRawPtr(Link)));
+            }
+            if (ConveyorTarget)
+            {
+                FScriptArrayHelper Links(ConveyorLinks, ConveyorLinks->ContainerPtrToValuePtr<void>(PartRecord));
+                for (int32 Link = 0; Link < Links.Num(); ++Link)
+                    Plan.Parts.Last().ConveyorTargets.Add(*ConveyorTarget->ContainerPtrToValuePtr<FGuid>(Links.GetRawPtr(Link)));
             }
         }
     }

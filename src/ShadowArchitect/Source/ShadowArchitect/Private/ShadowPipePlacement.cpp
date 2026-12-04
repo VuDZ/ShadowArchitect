@@ -7,9 +7,7 @@
 #include "Hologram/FGPassthroughHologram.h"
 #include "Hologram/FGPipelineHologram.h"
 
-namespace
-{
-AActor* SpawnPipePlacementTarget(UWorld& World, UClass& Class, const FTransform& Pose)
+AActor* AShadowPlanSubsystem::SpawnPlacementTarget(UWorld& World, UClass& Class, const FTransform& Pose)
 {
     FActorSpawnParameters Params;
     Params.ObjectFlags |= RF_Transient;
@@ -23,7 +21,7 @@ AActor* SpawnPipePlacementTarget(UWorld& World, UClass& Class, const FTransform&
     return Actor;
 }
 
-void SetPipePlacementHit(FHitResult& Hit, AActor& Actor, const FVector& Start, const FVector& Delta,
+void AShadowPlanSubsystem::SetPlacementHit(FHitResult& Hit, AActor& Actor, const FVector& Start, const FVector& Delta,
     const FVector& Normal, double Time, double Range)
 {
     Hit = FHitResult(&Actor, nullptr, Start + Time * Delta, Normal);
@@ -33,8 +31,6 @@ void SetPipePlacementHit(FHitResult& Hit, AActor& Actor, const FVector& Start, c
     Hit.TraceStart = Start;
     Hit.TraceEnd = Start + Delta;
 }
-}
-
 bool AShadowPlanSubsystem::IsPipeHoleSideFree(const FGuid& Id, int32 Part, bool bUpper) const
 {
     for (const auto& Plan : Plans)
@@ -133,7 +129,7 @@ void AShadowPlanSubsystem::TracePipeHoleSupport(AFGPipelineHologram& Preview, co
             const auto Class = FSoftClassPath(Part.SourceClass).TryLoadClass<AFGBuildable>();
             if (Class)
             {
-                Actor = Cast<AFGBuildable>(SpawnPipePlacementTarget(*GetWorld(), *Class, Pose));
+                Actor = Cast<AFGBuildable>(SpawnPlacementTarget(*GetWorld(), *Class, Pose));
                 if (IsValid(Actor))
                 {
                     if (auto* Hole = Cast<AFGBuildablePassthrough>(Actor); Hole && BestPort == INDEX_NONE)
@@ -168,7 +164,7 @@ void AShadowPlanSubsystem::TracePipeHoleSupport(AFGPipelineHologram& Preview, co
     });
     if (IsValid(Actor))
     {
-        SetPipePlacementHit(Hit, *Actor, Start, Delta, BestNormal, Closest, Range);
+        SetPlacementHit(Hit, *Actor, Start, Delta, BestNormal, Closest, Range);
         if (BestPort != INDEX_NONE) Hit.ImpactPoint = Hit.Location = Actor->GetActorLocation();
     }
 }
@@ -222,11 +218,11 @@ void AShadowPlanSubsystem::TraceFoundationSupport(AFGBuildableHologram& Preview,
     {
         ClearHoleFoundationTarget();
         if (!BestClass) return;
-        Actor = Cast<AFGBuildableFoundation>(SpawnPipePlacementTarget(*GetWorld(), *BestClass, BestPose));
+        Actor = Cast<AFGBuildableFoundation>(SpawnPlacementTarget(*GetWorld(), *BestClass, BestPose));
         HoleFoundationTarget = Actor;
         HoleSnapPreview = &Preview;
     }
-    if (IsValid(Actor)) SetPipePlacementHit(Hit, *Actor, Start, Delta, BestNormal, Closest, Range);
+    if (IsValid(Actor)) SetPlacementHit(Hit, *Actor, Start, Delta, BestNormal, Closest, Range);
 }
 
 void AShadowPlanSubsystem::ClearPipeSnapTargets()
@@ -237,10 +233,12 @@ void AShadowPlanSubsystem::ClearPipeSnapTargets()
     PipeSnapPreview.Reset();
 }
 
-void AShadowPlanSubsystem::RefreshPipeSnapTargets()
+void AShadowPlanSubsystem::RefreshSnapTargets()
 {
-    if (PipeSnapTargets.IsEmpty() && !HoleFoundationTarget.IsValid()) return;
+    if (PipeSnapTargets.IsEmpty() && BeltSnapTargets.IsEmpty() && !HoleFoundationTarget.IsValid()) return;
     const auto* Preview = CurrentPreview();
+    if (!BeltSnapTargets.IsEmpty() && (!BeltSnapPreview.IsValid() || Preview != BeltSnapPreview.Get()))
+        ClearBeltSnapTargets();
     if (!PipeSnapTargets.IsEmpty() && (!PipeSnapPreview.IsValid() || Preview != PipeSnapPreview.Get()))
         ClearPipeSnapTargets();
     if (HoleFoundationTarget.IsValid() && (!HoleSnapPreview.IsValid() || Preview != HoleSnapPreview.Get()))
@@ -299,7 +297,7 @@ bool AShadowPlanSubsystem::ResolvePlannedPipeJoins(FShadowPlacement& Placement, 
     return true;
 }
 
-void AShadowPlanSubsystem::DetachExternalPipeJoins(const FGuid& PlanId)
+void AShadowPlanSubsystem::DetachExternalJoins(const FGuid& PlanId)
 {
     for (auto& Plan : Plans)
     {
@@ -307,6 +305,7 @@ void AShadowPlanSubsystem::DetachExternalPipeJoins(const FGuid& PlanId)
         for (auto& Part : Plan.Parts)
         {
             Part.PipeSocketLinks.RemoveAll([&](const auto& Link) { return Link.Plan == PlanId || Plan.Id == PlanId; });
+            Part.ConveyorLinks.RemoveAll([&](const auto& Link) { return Link.Plan == PlanId || Plan.Id == PlanId; });
             Part.PipeJoins.RemoveAll([&](const auto& Join)
             {
                 return Join.HolePlan == PlanId || (Plan.Id == PlanId && (Join.HolePlan.IsValid() || !Join.WorldHole.IsNull()));

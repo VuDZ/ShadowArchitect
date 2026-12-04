@@ -110,16 +110,16 @@ msgid "Could not open the verified Blueprint preview."
 msgstr "Не удалось открыть предпросмотр проверенного чертежа."
 
 msgctxt "ShadowBuildPreview,SingleBuildingPlan"
-msgid "Select this building in the Build Gun to construct it."
-msgstr "Чтобы построить этот объект, выберите его в строительном меню."
+msgid "This is a recipe plan. Turn off planning mode and build it manually with the corresponding recipe."
+msgstr "Это план отдельной постройки. Выключите режим планирования, выберите её рецепт в строительном меню и разместите вручную."
 
 msgctxt "ShadowBuildPreview,PlanOutOfRange"
 msgid "Move within Build Gun range of the selected plan."
 msgstr "Подойдите ближе к выбранному плану."
 
 msgctxt "ShadowBuildPreview,PreviewOpened"
-msgid "Opened Blueprint preview [{Id}]."
-msgstr "Открыт предпросмотр чертежа для плана [{Id}]."
+msgid "Opened Blueprint preview [{Id}]. Confirm with your usual Build action."
+msgstr "Открыт предпросмотр чертежа [{Id}]. Подтвердите обычным действием «Построить» (по умолчанию ЛКМ)."
 
 msgctxt "ShadowCapture,IncompletePreview"
 msgid "Incomplete preview, no plan placed. Object: {Object}"
@@ -146,16 +146,16 @@ msgid "The building preview has no complete mesh geometry to place as a plan."
 msgstr "У предпросмотра постройки нет полной геометрии для размещения плана."
 
 msgctxt "ShadowCapture,BeltNeedsPorts"
-msgid "Plan the belt between two existing free input and output ports."
-msgstr "Наметьте ленту от свободного выхода до свободного входа на существующих постройках."
+msgid "Aim at a free conveyor input or output. Built ports and planned splitters or mergers are supported."
+msgstr "Наведите ленту на свободный вход или выход реальной постройки либо запланированного разветвителя или соединителя."
 
 msgctxt "ShadowCapture,BeltShapeUnavailable"
 msgid "The conveyor preview has no complete belt shape to place as a plan."
 msgstr "Предпросмотр конвейера пока не содержит полной формы ленты для размещения плана."
 
 msgctxt "ShadowCapture,ConveyorInsertionUnsupported"
-msgid "Use the belt to aim at existing free ports. Planning cannot insert a junction or lift into a belt."
-msgstr "Наводите ленту на свободные порты существующих построек. Врезка соединителя или лифта в ленту в режиме планирования недоступна."
+msgid "Place the splitter or merger on a surface, then connect belts to its ports."
+msgstr "Поставьте разветвитель или соединитель на поверхность, затем подведите ленты к его портам."
 
 msgctxt "ShadowControls,ReadyWithCommand"
 msgid "Ready. {Count} saved {Count}|plural(zero=plans,one=plan,two=plans,few=plans,many=plans,other=plans). Place with {Command}."
@@ -501,6 +501,10 @@ msgctxt "ShadowPlan,PipeHoleChanged"
 msgid "A planned pipe floor hole moved or its port is already used. Aim at the hole again."
 msgstr "Проход для трубы перемещён или его порт уже занят. Наведите трубу на проход заново."
 
+msgctxt "ShadowPlan,BeltPortChanged"
+msgid "A planned conveyor port moved or is already used. Select its free port again."
+msgstr "Порт запланированной постройки переместился или уже занят. Выберите свободный порт заново."
+
 msgctxt "ShadowPipeJunction,StraightPipeRequired"
 msgid "Aim the junction at a straight section of a visible planned pipe."
 msgstr "Наведите тройник на прямой участок видимой запланированной трубы."
@@ -508,6 +512,10 @@ msgstr "Наведите тройник на прямой участок вид�
 msgctxt "ShadowPlanningControls,PlanningFoundationSupport"
 msgid "Built or planned foundations"
 msgstr "Реальные и запланированные фундаменты"
+
+msgctxt "ShadowPlanningControls,PlanningBeltSupport"
+msgid "Free ports on buildings and planned conveyor junctions"
+msgstr "Свободные порты построек, запланированных разветвителей и соединителей"
 
 msgctxt "ShadowPlanningControls,PlanningPipeSupport"
 msgid "Pipe ports and floor holes, including plans"

@@ -2,9 +2,12 @@
 #include "ShadowAlignmentGeometry.h"
 #include "Buildables/FGBuildableFoundation.h"
 #include "Equipment/FGBuildGunBuild.h"
+#include "FGFactoryConnectionComponent.h"
 #include "FGPipeConnectionComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Hologram/FGBlueprintHologram.h"
+#include "Hologram/FGConveyorAttachmentHologram.h"
+#include "Hologram/FGConveyorBeltHologram.h"
 #include "Hologram/FGFoundationHologram.h"
 #include "Hologram/FGPassthroughHologram.h"
 #include "Hologram/FGPipelineHologram.h"
@@ -22,6 +25,10 @@ FDelegateHandle PipeValidHitHook;
 FDelegateHandle PipeCompatibleConnectionHook;
 FDelegateHandle PipeConnectionHook;
 FDelegateHandle HoleValidHitHook;
+FDelegateHandle BeltValidHitHook;
+FDelegateHandle BeltConnectionHook;
+FDelegateHandle BeltCompatibleConnectionHook;
+FDelegateHandle AttachmentValidHitHook;
 FDelegateHandle JunctionValidHitHook;
 FDelegateHandle JunctionSnapHook;
 
@@ -67,7 +74,10 @@ void AShadowPlanSubsystem::InstallPlacementSupportHooks()
                 PlansActor->TracePipeHoleSupport(*Pipe, *Player, Gun->GetBuildGunRange(), Hit);
             else if (auto* Junction = Cast<AFGPipelineJunctionHologram>(Preview); Junction && PlansActor->IsPlanningBuild(*Build))
                 PlansActor->TracePipeJunctionSupport(*Junction, *Player, Gun->GetBuildGunRange(), Hit);
-            else if (PlansActor->IsPlanningBuild(*Build) && (Preview->IsA<AFGFoundationHologram>() || IsPipeFloorHolePreview(*Preview)))
+            else if (auto* Belt = Cast<AFGConveyorBeltHologram>(Preview); Belt && PlansActor->IsPlanningBuild(*Build))
+                PlansActor->TraceBeltSupport(*Belt, *Player, Gun->GetBuildGunRange(), Hit);
+            else if (PlansActor->IsPlanningBuild(*Build) && (Preview->IsA<AFGFoundationHologram>()
+                || Preview->IsA<AFGConveyorAttachmentHologram>() || IsPipeFloorHolePreview(*Preview)))
                 PlansActor->TraceFoundationSupport(static_cast<AFGBuildableHologram&>(*Preview), *Player, Gun->GetBuildGunRange(), Hit);
         });
 
@@ -88,14 +98,45 @@ void AShadowPlanSubsystem::InstallPlacementSupportHooks()
                 && Plans->JunctionSnapView.Get() == Hit.GetActor() && Preview->SetActorTransform(Plans->JunctionPose))
                 Scope.Override(true);
         });
-    HoleValidHitHook = SUBSCRIBE_UOBJECT_METHOD(AFGBuildableHologram, IsValidHitResult,
-        [](auto& Scope, const AFGBuildableHologram* Preview, const FHitResult& Hit)
+    const auto ValidFoundationHit = [](auto& Scope, const AFGBuildableHologram* Preview, const FHitResult& Hit)
         {
-            if (!IsInGameThread() || !Hit.bBlockingHit || !Hit.GetActor()
-                || (!Preview->IsA<AFGPassthroughHologram>() && !Preview->IsA<AFGFoundationHologram>())) return;
+            if (!IsInGameThread() || !Hit.bBlockingHit || !Hit.GetActor()) return;
             const auto* PlansActor = LocalPlacementPlans(Preview->GetWorld());
             if (IsValid(PlansActor) && PlansActor->HoleSnapPreview.Get() == Preview && PlansActor->HoleFoundationTarget.Get() == Hit.GetActor())
                 Scope.Override(true);
+        };
+    HoleValidHitHook = SUBSCRIBE_UOBJECT_METHOD(AFGBuildableHologram, IsValidHitResult, ValidFoundationHit);
+    AttachmentValidHitHook = SUBSCRIBE_UOBJECT_METHOD(AFGConveyorAttachmentHologram, IsValidHitResult, ValidFoundationHit);
+    BeltValidHitHook = SUBSCRIBE_UOBJECT_METHOD(AFGConveyorBeltHologram, IsValidHitResult,
+        [](auto& Scope, const AFGConveyorBeltHologram* Preview, const FHitResult& Hit)
+        {
+            if (!IsInGameThread() || !Hit.bBlockingHit || !Hit.GetActor()) return;
+            const auto* Plans = LocalPlacementPlans(Preview->GetWorld());
+            if (IsValid(Plans) && Plans->BeltSnapPreview.Get() == Preview
+                && Plans->FindPlannedBeltSocket(Hit.GetActor(), Hit.ImpactPoint, 1)) Scope.Override(true);
+        });
+    BeltCompatibleConnectionHook = SUBSCRIBE_METHOD(UFGFactoryConnectionComponent::FindCompatibleOverlappingConnections,
+        [](auto& Scope, UFGFactoryConnectionComponent* Connection, const FVector& Location, const AActor* HitActor, float Radius)
+        {
+            if (!IsInGameThread() || !IsValid(Connection) || !IsValid(HitActor)) return;
+            const auto* Plans = LocalPlacementPlans(HitActor->GetWorld());
+            if (!IsValid(Plans) || !Plans->IsPlanningMode() || Plans->BeltSnapPreview.Get() != Connection->GetOwner()) return;
+            auto* Socket = Plans->FindPlannedBeltSocket(HitActor, Location, Radius);
+            const auto Direction = Connection->GetCompatibleSnapDirection();
+            if (Socket && (Direction == EFactoryConnectionDirection::FCD_ANY || Direction == Socket->GetDirection())) Scope.Override(Socket);
+        });
+    BeltConnectionHook = SUBSCRIBE_METHOD(UFGFactoryConnectionComponent::FindOverlappingConnections,
+        [](auto& Scope, UWorld* World, const FVector& Location, const AActor* HitActor, float Radius,
+            EFactoryConnectionDirection Direction, const TArray<TSubclassOf<AFGBuildable>>& Classes,
+            const TSet<UFGFactoryConnectionComponent*>& Ignored)
+        {
+            if (!IsInGameThread() || !IsValid(HitActor)) return;
+            const auto* Plans = LocalPlacementPlans(World);
+            if (!IsValid(Plans) || !Plans->IsPlanningMode() || !Plans->BeltSnapPreview.IsValid()) return;
+            auto* Socket = Plans->FindPlannedBeltSocket(HitActor, Location, Radius);
+            if (Socket && !Ignored.Contains(Socket) && (Direction == EFactoryConnectionDirection::FCD_ANY || Direction == Socket->GetDirection())
+                && (Classes.IsEmpty() || Classes.ContainsByPredicate([HitActor](const auto& Class) { return Class && HitActor->IsA(Class); })))
+                Scope.Override(Socket);
         });
     PipeValidHitHook = SUBSCRIBE_UOBJECT_METHOD(AFGPipelineHologram, IsValidHitResult,
         [](auto& Scope, const AFGPipelineHologram* Preview, const FHitResult& Hit)
@@ -154,6 +195,10 @@ void AShadowPlanSubsystem::RemovePlacementSupportHooks()
     UNSUBSCRIBE_METHOD(UFGPipeConnectionComponentBase::FindOverlappingConnection, PipeConnectionHook);
     UNSUBSCRIBE_METHOD(UFGPipeConnectionComponentBase::FindCompatibleOverlappingConnection, PipeCompatibleConnectionHook);
     UNSUBSCRIBE_UOBJECT_METHOD(AFGPipelineHologram, IsValidHitResult, PipeValidHitHook);
+    UNSUBSCRIBE_METHOD(UFGFactoryConnectionComponent::FindOverlappingConnections, BeltConnectionHook);
+    UNSUBSCRIBE_METHOD(UFGFactoryConnectionComponent::FindCompatibleOverlappingConnections, BeltCompatibleConnectionHook);
+    UNSUBSCRIBE_UOBJECT_METHOD(AFGConveyorBeltHologram, IsValidHitResult, BeltValidHitHook);
+    UNSUBSCRIBE_UOBJECT_METHOD(AFGConveyorAttachmentHologram, IsValidHitResult, AttachmentValidHitHook);
     UNSUBSCRIBE_UOBJECT_METHOD(AFGBuildableHologram, IsValidHitResult, HoleValidHitHook);
     UNSUBSCRIBE_METHOD(AFGBuildGun::TraceForBuilding, TraceHook);
 #endif

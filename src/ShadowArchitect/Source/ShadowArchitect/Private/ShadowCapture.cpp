@@ -2,6 +2,7 @@
 #include "ShadowBlueprintSource.h"
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableConveyorBelt.h"
+#include "Buildables/FGBuildableConveyorBase.h"
 #include "Buildables/FGBuildableManufacturer.h"
 #include "Buildables/FGBuildablePassthrough.h"
 #include "Buildables/FGBuildablePipeline.h"
@@ -16,7 +17,6 @@
 #include "Hologram/FGBlueprintHologram.h"
 #include "Hologram/FGConveyorAttachmentHologram.h"
 #include "Hologram/FGConveyorBeltHologram.h"
-#include "Hologram/FGConveyorLiftHologram.h"
 #include "Hologram/FGFoundationHologram.h"
 #include "Hologram/FGPassthroughHologram.h"
 #include "Hologram/FGPipelineHologram.h"
@@ -192,7 +192,7 @@ bool CapturePart(USceneComponent& Root, const FTransform& Anchor, FShadowPart& P
     return true;
 }
 
-void CaptureConveyorPorts(const AFGBuildable& Source, const FTransform& PartInPlan, TArray<FShadowConveyorPort>& Ports)
+void CaptureConveyorPorts(const AActor& Source, const FTransform& PartInPlan, TArray<FShadowConveyorPort>& Ports, bool bPlanningSocket = false)
 {
     TInlineComponentArray<UFGFactoryConnectionComponent*> Connections;
     Source.GetComponents(Connections);
@@ -205,7 +205,8 @@ void CaptureConveyorPorts(const AFGBuildable& Source, const FTransform& PartInPl
 
         const FTransform InPart = Connection->GetComponentTransform().GetRelativeTransform(Source.GetActorTransform());
         const FTransform InPlan = InPart * PartInPlan;
-        if (InPlan.IsValid()) Ports.Add({ InPlan, Direction == EFactoryConnectionDirection::FCD_OUTPUT });
+        if (InPlan.IsValid()) Ports.Add({ InPlan, Direction == EFactoryConnectionDirection::FCD_OUTPUT,
+            bPlanningSocket, Connection->GetConnectorClearance() });
     }
 }
 
@@ -383,10 +384,17 @@ bool IsPipeFloorHolePreview(const AFGHologram& Preview)
 
 bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
 {
-    if (Preview.IsA<AFGConveyorAttachmentHologram>() || Preview.IsA<AFGConveyorLiftHologram>())
+    const auto* Junction = Cast<AFGConveyorAttachmentHologram>(&Preview);
+    if (Junction)
     {
-        Error = LOCTEXT("ConveyorInsertionUnsupported", "Use the belt to aim at existing free ports. Planning cannot insert a junction or lift into a belt.");
-        return false;
+        const auto* Conveyor = FindFProperty<FObjectPropertyBase>(AFGConveyorAttachmentHologram::StaticClass(), TEXT("mSnappedConveyor"));
+        const auto* Port = Junction->GetSnappedConnection();
+        if (!Conveyor || IsValid(Conveyor->GetObjectPropertyValue_InContainer(Junction))
+            || (Port && Port->GetOwner() && Port->GetOwner()->IsA<AFGBuildableConveyorBase>()))
+        {
+            Error = LOCTEXT("ConveyorInsertionUnsupported", "Place the splitter or merger on a surface, then connect belts to its ports.");
+            return false;
+        }
     }
     const auto* Buildable = Cast<AFGBuildableHologram>(&Preview);
     const auto BuildClass = Preview.GetBuildClass();
@@ -395,7 +403,7 @@ bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
         ? Cast<AFGBuildablePassthrough>(BuildClass->GetDefaultObject()) : nullptr;
     const bool bPipeHole = IsPipeHole(Hole);
     if (!Buildable || !BuildClass || !Recipe || (!Preview.IsA<AFGFoundationHologram>()
-        && !bPipeHole && !Preview.IsA<AFGPipelineJunctionHologram>()
+        && !bPipeHole && !Junction && !Preview.IsA<AFGPipelineJunctionHologram>()
         && !BuildClass->IsChildOf(AFGBuildableManufacturer::StaticClass())))
     {
         Error = NSLOCTEXT("ShadowPlanningMode", "Unsupported", "Planning mode cannot place this type yet. Turn it off to build.");
@@ -407,7 +415,7 @@ bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
         Error = LOCTEXT("SingleBuildingMode", "Use the default placement mode for a single new building plan.");
         return false;
     }
-    if (Preview.IsHidden() || Preview.IsDisabled())
+    if (Preview.IsHidden() || Preview.IsDisabled() || (Junction && !Preview.CanConstruct()))
     {
         Error = LOCTEXT("BuildingPreviewUnavailable", "Aim the building preview at a surface before placing a plan.");
         return false;
@@ -429,6 +437,12 @@ bool CaptureBuilding(AFGHologram& Preview, FShadowPlacement& Out, FText& Error)
     }
     else if (IsValid(Root) && Root->IsRegistered() && Anchor.IsValid())
         bCaptured = CapturePart(*Root, Anchor, Part, nullptr, true, &Out, false, bZoop);
+    if (Junction && bCaptured)
+    {
+        Out.ConveyorPorts.Reset();
+        CaptureConveyorPorts(*Junction, FTransform::Identity, Out.ConveyorPorts, true);
+        bCaptured = Out.ConveyorPorts.Num() >= 2;
+    }
     if (!bCaptured || !Anchor.IsValid())
     {
         Error = LOCTEXT("BuildingGeometryUnavailable", "The building preview has no complete mesh geometry to place as a plan.");
@@ -496,7 +510,7 @@ bool CaptureBelt(AFGConveyorBeltHologram& Preview, FShadowPlacement& Out, FText&
     const auto* Second = PlanningBeltPort(Preview, 1);
     if (!First || !Second || First->GetDirection() == Second->GetDirection() || Preview.IsUpgrade())
     {
-        Error = LOCTEXT("BeltNeedsPorts", "Plan the belt between two existing free input and output ports.");
+        Error = LOCTEXT("BeltNeedsPorts", "Aim at a free conveyor input or output. Built ports and planned splitters or mergers are supported.");
         return false;
     }
     Error = LOCTEXT("BeltShapeUnavailable", "The conveyor preview has no complete belt shape to place as a plan.");

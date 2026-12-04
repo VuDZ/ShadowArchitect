@@ -22,6 +22,13 @@ struct FRoofStackPart
     FBox Bounds;
     TArray<FRoofStackPipeJoin> PipeJoins;
     TArray<FGuid> PipeSocketTargets;
+    TArray<FGuid> ConveyorTargets;
+};
+
+struct FRoofStackConveyorPort
+{
+    FTransform Pose;
+    bool bOutput;
 };
 
 struct FRoofStackPlan
@@ -31,6 +38,7 @@ struct FRoofStackPlan
     FString Name;
     FString SourceProof;
     TArray<FRoofStackPart> Parts;
+    TArray<FRoofStackConveyorPort> ConveyorPorts;
     FGuid PipeBranchHost;
     FVector PipeBranchCenter = FVector::ZeroVector;
     FVector PipeBranchExtent = FVector::ZeroVector;

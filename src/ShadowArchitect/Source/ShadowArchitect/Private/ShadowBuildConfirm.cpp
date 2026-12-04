@@ -9,6 +9,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformFileManager.h"
 #include "Hologram/FGBlueprintHologram.h"
+#include "Hologram/FGConveyorAttachmentHologram.h"
 #include "Hologram/FGConveyorBeltHologram.h"
 #include "Hologram/FGFoundationHologram.h"
 #include "Hologram/FGPassthroughHologram.h"
@@ -69,7 +70,7 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
                     return;
                 }
                 Scope.Cancel();
-                Plans->Notify(NSLOCTEXT("ShadowCapture", "BeltNeedsPorts", "Plan the belt between two existing free input and output ports."));
+                Plans->Notify(NSLOCTEXT("ShadowCapture", "BeltNeedsPorts", "Aim at a free conveyor input or output. Built ports and planned splitters or mergers are supported."));
                 return;
             }
             if (auto* Pipe = Cast<AFGPipelineHologram>(Preview))
@@ -144,6 +145,7 @@ void AShadowPlanSubsystem::InstallPlanConstructionHooks()
         [](AFGHologram* Preview, UFGInventoryComponent*)
         {
             if (!IsInGameThread() || (!Preview->IsA<AFGConveyorBeltHologram>() && !Preview->IsA<AFGPipelineHologram>()
+                && !Preview->IsA<AFGConveyorAttachmentHologram>()
                 && !Preview->IsA<AFGPassthroughHologram>() && !Preview->IsA<AFGFoundationHologram>())) return;
             auto* Plans = LocalPlans(Preview->GetWorld());
             if (!IsValid(Plans) || !Plans->IsPlanningMode() || Plans->CurrentPreview() != Preview) return;

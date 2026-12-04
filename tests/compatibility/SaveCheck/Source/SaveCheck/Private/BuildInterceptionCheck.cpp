@@ -34,6 +34,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Hologram/FGBlueprintHologram.h"
 #include "Hologram/FGConveyorBeltHologram.h"
+#include "Hologram/FGConveyorAttachmentHologram.h"
 #include "Hologram/FGFoundationHologram.h"
 #include "Hologram/FGPipelineHologram.h"
 #include "HAL/FileManager.h"
@@ -459,7 +460,6 @@ struct FInterceptionCheck
 
 const FName PlanningMapping(TEXT("ShadowArchitect.PlanningMode"));
 const TCHAR UnsupportedPlanningText[] = TEXT("Planning mode cannot place this type yet. Turn it off to build.");
-const TCHAR UnsupportedConveyorInsertion[] = TEXT("Use the belt to aim at existing free ports. Planning cannot insert a junction or lift into a belt.");
 
 FString FindPlanningIndicator(SWidget& Widget)
 {
@@ -535,7 +535,7 @@ int32 CountPlanningRefusals(UWorld& World)
     return Algo::CountIf(Messages, [](const FChatMessageStruct& Message)
     {
         const FString Source = Message.MessageText.BuildSourceString();
-        return Source == UnsupportedPlanningText || Source == UnsupportedConveyorInsertion;
+        return Source == UnsupportedPlanningText;
     });
 }
 
@@ -689,7 +689,7 @@ struct FPlanningModeCheck
         }
 
         const bool bBlueprint = Step == EStep::Blueprint || Step == EStep::OneOff;
-        const bool bBlocked = Step == EStep::Lift || Step == EStep::Splitter || Step == EStep::Storage;
+        const bool bBlocked = Step == EStep::Lift || Step == EStep::Storage;
         const bool bNative = Step == EStep::NativeFoundation;
         auto Recipe = Fixture.Recipe;
         if (Step == EStep::Lift) Recipe = LiftRecipe;
@@ -751,7 +751,7 @@ struct FPlanningModeCheck
         const int32 Refusals = CountPlanningRefusals(World) - PreviousRefusals;
         UE_LOG(LogSaveCheckPlanningMode, Display, TEXT("step=%d recipe=%s new_objects=%d plans_delta=%d refusal_delta=%d"),
             int32(Step), *GetNameSafe(Recipe.Get()), Added.Num(), PlansDelta, Refusals);
-        if (!bExpectedCost || Added.Num() != (bNative ? 1 : 0) || PlansDelta != (bBlueprint ? 1 : 0)
+        if (!bExpectedCost || Added.Num() != (bNative ? 1 : 0) || PlansDelta != (bBlueprint || Step == EStep::Splitter ? 1 : 0)
             || (!bNative && !Before.OrderIndependentCompareEqual(After)) || (bBlocked && Refusals != 1))
             return Finish(false, TEXT("construction, placement or refusal outcome"));
         if (bBlueprint) Pose = Plans.Last().Anchor;
@@ -2132,6 +2132,7 @@ struct FBeltPlanCheck
     FInterceptionCheck Fixture;
     FString Snapshot, OutputSlot;
     bool bReload = false;
+    bool bJunctions = false;
     int32 Age = 0;
     int32 Wait = 0;
     int32 BasePlans = INDEX_NONE;
@@ -2139,6 +2140,8 @@ struct FBeltPlanCheck
     TSet<FString> BuildingsBefore;
     TArray<FString> Expected;
     FString ReloadState;
+    TSubclassOf<UFGRecipe> Junctions[2];
+    TSubclassOf<UFGRecipe> Foundation;
 
     bool Finish(bool bPass, const TCHAR* Result) const
     {
@@ -2185,8 +2188,8 @@ struct FBeltPlanCheck
         const auto Buildings = Fixture.BuildablePositions(World);
         return InventoryBefore.OrderIndependentCompareEqual(InventoryStock(Inventory))
             && Buildings.Difference(BuildingsBefore).IsEmpty() && BuildingsBefore.Difference(Buildings).IsEmpty()
-            && Fixture.BeltPorts[0].IsValid() && Fixture.BeltPorts[1].IsValid()
-            && !Fixture.BeltPorts[0]->IsConnected() && !Fixture.BeltPorts[1]->IsConnected();
+            && (bJunctions || (Fixture.BeltPorts[0].IsValid() && Fixture.BeltPorts[1].IsValid()
+                && !Fixture.BeltPorts[0]->IsConnected() && !Fixture.BeltPorts[1]->IsConnected()));
     }
 
     FString Record(UWorld& World, UFGInventoryComponent& Inventory, const TArray<FRoofStackPlan>& Plans) const
@@ -2205,7 +2208,7 @@ struct FBeltPlanCheck
             const auto Pose = Mesh->GetComponentTransform().GetRelativeTransform(Plan.Anchor);
             if (!bReload)
             {
-                const FVector Travel = Fixture.BeltPorts[1]->GetConnectorLocation() - Fixture.BeltPorts[0]->GetConnectorLocation();
+                const FVector Travel = Fixture.BeltAim[1] - Fixture.BeltAim[0];
                 if (FVector::DotProduct(Travel.GetSafeNormal(), Mesh->GetForwardVector()) < -0.05) return {};
             }
             Arrows.Add(Pose.ToString());
@@ -2220,9 +2223,93 @@ struct FBeltPlanCheck
         TArray<FString> Stock;
         for (const auto& Item : InventoryStock(Inventory)) Stock.Add(FString::Printf(TEXT("%s=%d"), *Item.Key->GetPathName(), Item.Value));
         Stock.Sort();
-        return FString::Printf(TEXT("%s\n%d|%s|%s\n%s\n%s\n%s\n%s\n"), *Fixture.Origin.ToString(), Plans.Num(),
+        FString Result = FString::Printf(TEXT("%s\n%d|%s|%s\n%s\n%s\n%s\n%s\n"), *Fixture.Origin.ToString(), Plans.Num(),
             *Plan.Id.ToString(), *Plan.Anchor.ToString(), *FString::Join(Meshes, TEXT("\n")), *FString::Join(Arrows, TEXT("\n")),
             *FString::Join(Buildings, TEXT(";")), *FString::Join(Stock, TEXT(";")));
+        if (bJunctions)
+        {
+            const auto& Links = Plan.Parts[0].ConveyorTargets;
+            if (Plans.Num() < 3 || Links.Num() != 2 || !Links.Contains(Plans[Plans.Num() - 3].Id)
+                || !Links.Contains(Plans[Plans.Num() - 2].Id)) return {};
+            for (const auto& Id : Links) Result += Id.ToString() + TEXT("\n");
+            UE_LOG(LogSaveCheckPlanningBelt, Display, TEXT("junction_links=%d reload=%d"), Links.Num(), bReload);
+        }
+        return Result;
+    }
+
+    bool PrepareJunctionSupport(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character)
+    {
+        if (Age == -102) Fixture.Key(Player, EKeys::F8, IE_Released);
+        if (Age == -100) Character.HotKeyRecipe(Foundation);
+        const int32 Index = Age < -79 ? 0 : 1;
+        const int32 LocalAge = Age + (Index == 0 ? 102 : 79);
+        const FVector Inward = (Index == 0 ? 1 : -1) * FVector::YAxisVector;
+        const FVector Aim = Fixture.Origin - Inward * 1000 + FVector(0, 0, 50);
+        Player.SetControlRotation((Aim - Character.GetPawnViewLocation()).Rotation());
+        if (LocalAge == 12)
+        {
+            auto* Gun = Character.GetBuildGun();
+            auto* Build = Gun ? Cast<UFGBuildGunStateBuild>(Gun->GetCurrentState()) : nullptr;
+            auto* Preview = Build ? Cast<AFGFoundationHologram>(Build->GetHologram()) : nullptr;
+            if (!Preview || Preview->IsHidden() || !Preview->SetActorLocation(Aim + FVector(0, 0, 400)))
+                return Finish(false, TEXT("planned foundation fixture"));
+            Build->PrimaryFire_Implementation();
+            Build->PrimaryFireRelease_Implementation();
+        }
+        if (LocalAge == 18)
+        {
+            TArray<FRoofStackPlan> Plans;
+            if (!ReadRoofStackPlans(World, Plans) || Plans.Num() != BasePlans + Index + 1)
+                return Finish(false, TEXT("expected a planned foundation"));
+            if (Index == 1) BasePlans += 2;
+        }
+        return true;
+    }
+
+    bool PlaceJunction(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character)
+    {
+        const int32 Index = Age < -27 ? 0 : 1;
+        const int32 LocalAge = Age + (Index == 0 ? 55 : 27);
+        const FVector Inward = (Index == 0 ? 1 : -1) * FVector::YAxisVector;
+        const FVector Aim = Fixture.Origin - Inward * 1000 + FVector(0, 0, 500);
+        Player.SetControlRotation((Aim - Character.GetPawnViewLocation()).Rotation());
+        if (LocalAge == 2) Character.HotKeyRecipe(Junctions[Index]);
+        if (LocalAge == 13)
+        {
+            auto* Gun = Character.GetBuildGun();
+            auto* Build = Gun ? Cast<UFGBuildGunStateBuild>(Gun->GetCurrentState()) : nullptr;
+            auto* Junction = Build ? Cast<AFGConveyorAttachmentHologram>(Build->GetHologram()) : nullptr;
+            const auto* Support = Gun ? Gun->GetHitResult().GetActor() : nullptr;
+            if (!Junction || Junction->IsHidden() || !Support || !Support->HasAnyFlags(RF_Transient) || Support->HasActorBegunPlay())
+                return Finish(false, TEXT("visible splitter or merger preview snapped to a planned foundation"));
+            const auto Direction = Index == 0 ? EFactoryConnectionDirection::FCD_OUTPUT : EFactoryConnectionDirection::FCD_INPUT;
+            const TInlineComponentArray<UFGFactoryConnectionComponent*> Ports(Junction);
+            const auto* Port = Ports.FindByPredicate([Direction](const auto* Entry) { return Entry->GetDirection() == Direction; });
+            if (!Port) return Finish(false, TEXT("junction preview exposes directional ports"));
+            const double Turn = FRotator::NormalizeAxis(Inward.Rotation().Yaw - (*Port)->GetConnectorNormal().Rotation().Yaw);
+            FRotator Rotation = Junction->GetActorRotation();
+            Rotation.Yaw += Turn;
+            Junction->SetActorRotation(Rotation);
+            UE_LOG(LogSaveCheckPlanningBelt, Display, TEXT("junction=%d ports=%d can_construct=%d support_is_plan=1 placed_at=%s"),
+                Index, Ports.Num(), Junction->CanConstruct(), *Junction->GetActorLocation().ToString());
+            Build->PrimaryFire_Implementation();
+            Build->PrimaryFireRelease_Implementation();
+        }
+        if (LocalAge == 20)
+        {
+            TArray<FRoofStackPlan> Plans;
+            if (!ReadRoofStackPlans(World, Plans) || Plans.Num() != BasePlans + Index + 1)
+                return Finish(false, TEXT("junction must add one visual plan"));
+            const auto& Junction = Plans.Last();
+            const auto* Port = Junction.ConveyorPorts.FindByPredicate([Index, &Inward](const auto& Entry)
+                { return Entry.bOutput == (Index == 0) && FVector::DotProduct(Entry.Pose.GetUnitAxis(EAxis::X), Inward) > 0.99; });
+            if (!Port || Junction.ConveyorPorts.Num() != 4) return Finish(false, TEXT("four planned ports, aligned input and output"));
+            Fixture.BeltAim[Index] = Port->Pose.GetLocation();
+            UE_LOG(LogSaveCheckPlanningBelt, Display, TEXT("junction_plan=%s direction=%d aim=%s"),
+                *Junction.Id.ToString(), Port->bOutput, *Fixture.BeltAim[Index].ToString());
+            if (Index == 1) BasePlans += 2;
+        }
+        return true;
     }
 
     bool TickWorld(UWorld& World, APlayerController& Player, AFGCharacterPlayer& Character, UFGSaveSession& Session)
@@ -2270,9 +2357,21 @@ struct FBeltPlanCheck
             if (!OutputSlot.StartsWith(TEXT("SAQ_P05_")) || IFileManager::Get().FileExists(*Snapshot)
                 || UFGSaveSystem::GetAbsolutePathForSaveGame(&World, OutputSlot, Existing))
                 return Finish(false, TEXT("new P05 slot and snapshot required"));
-            Fixture.Target = TEXT("belt");
+            Fixture.Target = bJunctions ? TEXT("foundation") : TEXT("belt");
             if (!FPlanningModeCheck::MappingIs(Player, EKeys::F8) || !Fixture.Prepare(World, Player, Character, false))
                 return Finish(false, TEXT("belt fixture and F8 mapping"));
+            if (bJunctions)
+            {
+                auto* Recipes = AFGRecipeManager::Get(&World);
+                Foundation = Fixture.Recipe;
+                Junctions[0] = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_ConveyorAttachmentSplitter.Recipe_ConveyorAttachmentSplitter_C"));
+                Junctions[1] = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_ConveyorAttachmentMerger.Recipe_ConveyorAttachmentMerger_C"));
+                Fixture.Recipe = LoadClass<UFGRecipe>(nullptr, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_ConveyorBeltMk1.Recipe_ConveyorBeltMk1_C"));
+                if (!Recipes || !Junctions[0] || !Junctions[1] || !Fixture.Recipe) return Finish(false, TEXT("load conveyor recipes"));
+                Recipes->AddAvailableRecipe(Junctions[0]);
+                Recipes->AddAvailableRecipe(Junctions[1]);
+                Recipes->AddAvailableRecipe(Fixture.Recipe);
+            }
             auto* Depot = AFGCentralStorageSubsystem::Get(&World);
             for (const auto& Item : UFGRecipe::GetIngredients(&World, Fixture.Recipe))
             {
@@ -2288,9 +2387,12 @@ struct FBeltPlanCheck
             InventoryBefore = InventoryStock(Inventory);
             BuildingsBefore = Fixture.BuildablePositions(World);
             Fixture.Key(Player, EKeys::F8, IE_Pressed);
-            Age = 0;
+            Age = bJunctions ? -103 : 0;
             return true;
         }
+
+        if (Age < -55) return PrepareJunctionSupport(World, Player, Character);
+        if (Age < 0) return PlaceJunction(World, Player, Character);
 
         // Start at the input in the straight case, and at the output in the curved case.
         const int32 Start = Fixture.bStraightBelt ? 1 : 0;
@@ -2311,6 +2413,14 @@ struct FBeltPlanCheck
             Belt->GetConstructDisqualifiers(Reasons);
             UE_LOG(LogSaveCheckPlanningBelt, Display, TEXT("tick=%d ready=%d disqualifiers=%d"),
                 Age, Belt->CanTakeNextBuildStep(), Reasons.Num());
+            if (bJunctions)
+            {
+                const auto* Snaps = FindFProperty<FObjectPropertyBase>(AFGConveyorBeltHologram::StaticClass(), TEXT("mSnappedConnectionComponents"));
+                const auto* First = Snaps ? Snaps->GetObjectPropertyValue_InContainer(Belt, 0) : nullptr;
+                const auto* Second = Snaps ? Snaps->GetObjectPropertyValue_InContainer(Belt, 1) : nullptr;
+                UE_LOG(LogSaveCheckPlanningBelt, Display, TEXT("junction_hit=%s snapped=%d,%d"),
+                    *GetNameSafe(Gun->GetHitResult().GetActor()), IsValid(First), IsValid(Second));
+            }
             for (const auto& Reason : Reasons) UE_LOG(LogSaveCheckPlanningBelt, Display, TEXT("disqualifier=%s"), *GetNameSafe(Reason.Get()));
         }
         if (Age == 12 || Age == 28 || Age == 43) Fixture.Key(Player, EKeys::LeftMouseButton, IE_Pressed);
@@ -2372,14 +2482,15 @@ struct FBeltPlanCheck
 #endif
 }
 
-FTickerDelegate MakeBeltPlanCheck(FString Snapshot, FString OutputSlot, bool bReload, bool bStraight)
+FTickerDelegate MakeBeltPlanCheck(FString Snapshot, FString OutputSlot, bool bReload, bool bStraight, bool bJunctions)
 {
 #if !WITH_EDITOR
     const auto Check = MakeShared<FBeltPlanCheck>();
     Check->Snapshot = MoveTemp(Snapshot);
     Check->OutputSlot = MoveTemp(OutputSlot);
     Check->bReload = bReload;
-    Check->Fixture.bStraightBelt = bStraight;
+    Check->bJunctions = bJunctions;
+    Check->Fixture.bStraightBelt = bStraight || bJunctions;
     return FTickerDelegate::CreateLambda([Check](float) { return Check->Tick(); });
 #else
     return FTickerDelegate::CreateLambda([](float) { return false; });

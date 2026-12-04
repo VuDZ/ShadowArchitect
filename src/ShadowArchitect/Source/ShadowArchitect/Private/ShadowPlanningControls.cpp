@@ -7,6 +7,8 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "Hologram/FGBlueprintHologram.h"
+#include "Hologram/FGConveyorAttachmentHologram.h"
+#include "Hologram/FGConveyorBeltHologram.h"
 #include "Hologram/FGFoundationHologram.h"
 #include "Hologram/FGPipelineHologram.h"
 #include "Hologram/FGPipelineJunctionHologram.h"
@@ -195,8 +197,10 @@ bool AShadowPlanSubsystem::RefreshPlanningControls(float)
     if (bModeActive && IsValid(Preview))
     {
         FText SupportHint;
-        if (Preview->IsA<AFGFoundationHologram>() || IsPipeFloorHolePreview(*Preview))
+        if (Preview->IsA<AFGFoundationHologram>() || Preview->IsA<AFGConveyorAttachmentHologram>() || IsPipeFloorHolePreview(*Preview))
             SupportHint = LOCTEXT("PlanningFoundationSupport", "Built or planned foundations");
+        else if (Preview->IsA<AFGConveyorBeltHologram>())
+            SupportHint = LOCTEXT("PlanningBeltSupport", "Free ports on buildings and planned conveyor junctions");
         else if (Preview->IsA<AFGPipelineHologram>())
             SupportHint = LOCTEXT("PlanningPipeSupport", "Pipe ports and floor holes, including plans");
         else if (Preview->IsA<AFGPipelineJunctionHologram>())
