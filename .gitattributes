@@ -1,0 +1,3 @@
+docs/evidence/**/*.png export-ignore
+docs/evidence/**/*.jpg export-ignore
+docs/evidence/**/*.jpeg export-ignore
